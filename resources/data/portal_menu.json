@@ -1,0 +1,426 @@
+{
+    "highlights": [
+        {
+            "name": "Americano",
+            "slug": "americano",
+            "category": "Coffee Series",
+            "category_slug": "coffee-series",
+            "price": "Rp14.000",
+            "image": "images/portal/menu/coffee-series/americano.jpeg"
+        },
+        {
+            "name": "Avocado Latte",
+            "slug": "avocado-latte",
+            "category": "Coffee Series",
+            "category_slug": "coffee-series",
+            "price": "Rp21.000",
+            "image": "images/portal/menu/coffee-series/avocado-latte.jpeg"
+        },
+        {
+            "name": "Butterscotch Latte Ice / Hot",
+            "slug": "butterscotch-latte-ice-hot",
+            "category": "Coffee Series",
+            "category_slug": "coffee-series",
+            "price": "Rp21.000",
+            "image": "images/portal/menu/coffee-series/butterscotch-latte-ice-hot.jpeg"
+        },
+        {
+            "name": "Milky Matcha",
+            "slug": "milky-matcha",
+            "category": "Milky Series",
+            "category_slug": "milky-series",
+            "price": "Rp17.000",
+            "image": "images/portal/menu/milky-series/milky-matcha.jpeg"
+        },
+        {
+            "name": "Milky Red Velvet",
+            "slug": "milky-red-velvet",
+            "category": "Milky Series",
+            "category_slug": "milky-series",
+            "price": "Rp17.000",
+            "image": "images/portal/menu/milky-series/milky-red-velvet.jpeg"
+        },
+        {
+            "name": "Milky Taro",
+            "slug": "milky-taro",
+            "category": "Milky Series",
+            "category_slug": "milky-series",
+            "price": "Rp17.000",
+            "image": "images/portal/menu/milky-series/milky-taro.jpeg"
+        },
+        {
+            "name": "Thai Tea",
+            "slug": "thai-tea",
+            "category": "Tea Series",
+            "category_slug": "tea-series",
+            "price": "Rp15.000",
+            "image": "images/portal/menu/tea-series/thai-tea.jpeg"
+        },
+        {
+            "name": "Orange Juice",
+            "slug": "orange-juice",
+            "category": "Juice Series",
+            "category_slug": "juice-series",
+            "price": "Rp15.000",
+            "image": "images/portal/menu/juice-series/orange-juice.jpeg"
+        },
+        {
+            "name": "Almond Croissant",
+            "slug": "almond-croissant",
+            "category": "Pastry & Cake",
+            "category_slug": "pastry-cake",
+            "price": "Rp24.000",
+            "image": "images/portal/menu/pastry-cake/almond-croissant.jpeg"
+        },
+        {
+            "name": "Caramel Croissant",
+            "slug": "caramel-croissant",
+            "category": "Pastry & Cake",
+            "category_slug": "pastry-cake",
+            "price": "Rp30.000",
+            "image": "images/portal/menu/pastry-cake/caramel-croissant.jpeg"
+        },
+        {
+            "name": "Cream & Cookies Croissant",
+            "slug": "cream-cookies-croissant",
+            "category": "Pastry & Cake",
+            "category_slug": "pastry-cake",
+            "price": "Rp22.000",
+            "image": "images/portal/menu/pastry-cake/cream-cookies-croissant.jpeg"
+        },
+        {
+            "name": "Floss Fire Saltbread",
+            "slug": "floss-fire-saltbread",
+            "category": "Pastry & Cake",
+            "category_slug": "pastry-cake",
+            "price": "Rp15.000",
+            "image": "images/portal/menu/pastry-cake/floss-fire-saltbread.jpeg"
+        },
+        {
+            "name": "Tiramisu Almond Donat",
+            "slug": "tiramisu-almond-donat",
+            "category": "Donuts Series",
+            "category_slug": "donuts-series",
+            "price": "Rp16.000",
+            "image": "images/portal/menu/donuts-series/tiramisu-almond-donat.jpeg"
+        },
+        {
+            "name": "Vanilla Berry Biscoff Donat",
+            "slug": "vanilla-berry-biscoff-donat",
+            "category": "Donuts Series",
+            "category_slug": "donuts-series",
+            "price": "Rp13.000",
+            "image": "images/portal/menu/donuts-series/vanilla-berry-biscoff-donat.jpeg"
+        },
+        {
+            "name": "Brownies Cheese Cake",
+            "slug": "brownies-cheese-cake",
+            "category": "Cake Series",
+            "category_slug": "cake-series",
+            "price": "Rp25.000",
+            "image": "images/portal/menu/cake-series/brownies-cheese-cake.jpeg"
+        },
+        {
+            "name": "Christmas Reindeer Choux",
+            "slug": "christmas-reindeer-choux",
+            "category": "Cake Series",
+            "category_slug": "cake-series",
+            "price": "Rp15.000",
+            "image": "images/portal/menu/cake-series/christmas-reindeer-choux.jpeg"
+        },
+        {
+            "name": "Chicken Wings Mayo",
+            "slug": "chicken-wings-mayo",
+            "category": "Snacks",
+            "category_slug": "snacks",
+            "price": "Rp25.000",
+            "image": "images/portal/menu/snacks/chicken-wings-mayo.jpeg"
+        },
+        {
+            "name": "Mix Platter",
+            "slug": "mix-platter",
+            "category": "Snacks",
+            "category_slug": "snacks",
+            "price": "Rp25.000",
+            "image": "images/portal/menu/snacks/mix-platter.jpeg"
+        },
+        {
+            "name": "Spicy Chicken Wings",
+            "slug": "spicy-chicken-wings",
+            "category": "Snacks",
+            "category_slug": "snacks",
+            "price": "Rp26.000",
+            "image": "images/portal/menu/snacks/spicy-chicken-wings.jpeg"
+        }
+    ],
+    "catalog": [
+        {
+            "category": "Coffee Series",
+            "category_slug": "coffee-series",
+            "items": [
+                {
+                    "name": "Americano",
+                    "price": "Rp14.000"
+                },
+                {
+                    "name": "Avocado Latte",
+                    "price": "Rp21.000"
+                },
+                {
+                    "name": "Brown Sugar Latte",
+                    "price": "Rp21.000"
+                },
+                {
+                    "name": "Butterscotch Latte Ice / Hot",
+                    "price": "Rp21.000"
+                },
+                {
+                    "name": "Caffe Latte",
+                    "price": "Rp19.000"
+                },
+                {
+                    "name": "Cappuccino",
+                    "price": "Rp19.000"
+                },
+                {
+                    "name": "Caramel Latte",
+                    "price": "Rp21.000"
+                },
+                {
+                    "name": "Coconut Latte Ice / Hot",
+                    "price": "Rp20.000"
+                },
+                {
+                    "name": "Coffee Tubruk",
+                    "price": "Rp13.000"
+                },
+                {
+                    "name": "Hazelnut Latte Ice / Hot",
+                    "price": "Rp21.000"
+                },
+                {
+                    "name": "Pistachio Latte",
+                    "price": "Rp23.000"
+                },
+                {
+                    "name": "Tiramisu Latte",
+                    "price": "Rp21.000"
+                }
+            ]
+        },
+        {
+            "category": "Milky Series",
+            "category_slug": "milky-series",
+            "items": [
+                {
+                    "name": "Milky Matcha",
+                    "price": "Rp17.000"
+                },
+                {
+                    "name": "Milky Matcha Berry",
+                    "price": "Rp21.000"
+                },
+                {
+                    "name": "Milky Red Velvet",
+                    "price": "Rp17.000"
+                },
+                {
+                    "name": "Milky Taro",
+                    "price": "Rp17.000"
+                }
+            ]
+        },
+        {
+            "category": "Tea Series",
+            "category_slug": "tea-series",
+            "items": [
+                {
+                    "name": "Lychee Tea",
+                    "price": "Rp16.000"
+                },
+                {
+                    "name": "Original Tea",
+                    "price": "Rp10.000"
+                },
+                {
+                    "name": "Thai Tea",
+                    "price": "Rp15.000"
+                }
+            ]
+        },
+        {
+            "category": "Juice Series",
+            "category_slug": "juice-series",
+            "items": [
+                {
+                    "name": "Avocado Juice",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Es Batu",
+                    "price": "Rp2.000"
+                },
+                {
+                    "name": "Guava Juice",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Mango Juice",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Mineral Water",
+                    "price": "Rp5.000"
+                },
+                {
+                    "name": "Orange Juice",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Watermelon Juice",
+                    "price": "Rp15.000"
+                }
+            ]
+        },
+        {
+            "category": "Pastry & Cake",
+            "category_slug": "pastry-cake",
+            "items": [
+                {
+                    "name": "Almond Croissant",
+                    "price": "Rp24.000"
+                },
+                {
+                    "name": "Black Matcha Saltbread",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Bread Butter Pudding",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Butter Croissant",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Caramel Croissant",
+                    "price": "Rp30.000"
+                },
+                {
+                    "name": "Cheesy Patty Saltbread",
+                    "price": "Rp18.000"
+                },
+                {
+                    "name": "Choco Berry Saltbread",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Choco Pistachio Kunafa Saltbread",
+                    "price": "Rp20.000"
+                },
+                {
+                    "name": "Chocolate Croissant",
+                    "price": "Rp22.000"
+                },
+                {
+                    "name": "Cream & Cookies Croissant",
+                    "price": "Rp22.000"
+                },
+                {
+                    "name": "Cream & Cookies Saltbread",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Floss Fire Saltbread",
+                    "price": "Rp15.000"
+                }
+            ]
+        },
+        {
+            "category": "Donuts Series",
+            "category_slug": "donuts-series",
+            "items": [
+                {
+                    "name": "Matcha Biscoff Crunchy Donat",
+                    "price": "Rp13.000"
+                },
+                {
+                    "name": "Oreo Cookies&Cream Donat",
+                    "price": "Rp13.000"
+                },
+                {
+                    "name": "Redvelvet Dream Donat",
+                    "price": "Rp13.000"
+                },
+                {
+                    "name": "Redvelvet Oreo Donat",
+                    "price": "Rp13.000"
+                },
+                {
+                    "name": "Tiramisu Almond Donat",
+                    "price": "Rp16.000"
+                },
+                {
+                    "name": "Vanilla Berry Biscoff Donat",
+                    "price": "Rp13.000"
+                }
+            ]
+        },
+        {
+            "category": "Cake Series",
+            "category_slug": "cake-series",
+            "items": [
+                {
+                    "name": "Brownies Cheese Cake",
+                    "price": "Rp25.000"
+                },
+                {
+                    "name": "Burnt Cheese Cake",
+                    "price": "Rp30.000"
+                },
+                {
+                    "name": "Christmas Reindeer Choux",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Christmas Brownie Tree",
+                    "price": "Rp22.000"
+                },
+                {
+                    "name": "Choco Kunafa Cheese Cake",
+                    "price": "Rp35.000"
+                }
+            ]
+        },
+        {
+            "category": "Snacks",
+            "category_slug": "snacks",
+            "items": [
+                {
+                    "name": "Chicken Wings Mayo",
+                    "price": "Rp25.000"
+                },
+                {
+                    "name": "Mix Platter",
+                    "price": "Rp25.000"
+                },
+                {
+                    "name": "Snack Cireng",
+                    "price": "Rp10.000"
+                },
+                {
+                    "name": "Snack French Fries",
+                    "price": "Rp15.000"
+                },
+                {
+                    "name": "Snack Nugget",
+                    "price": "Rp12.000"
+                },
+                {
+                    "name": "Spicy Chicken Wings",
+                    "price": "Rp26.000"
+                }
+            ]
+        }
+    ]
+}

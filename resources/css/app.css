@@ -1,0 +1,127 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'Plus Jakarta Sans', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
+        'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-serif: 'Cormorant Garamond', 'Playfair Display', Georgia, Cambria, 'Times New Roman', Times, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+
+    --color-espresso-50: #faf7f5;
+    --color-espresso-100: #f3ece6;
+    --color-espresso-200: #e5d5c8;
+    --color-espresso-300: #d1b59e;
+    --color-espresso-400: #b88e6d;
+    --color-espresso-500: #9e6e4b;
+    --color-espresso-600: #7f5338;
+    --color-espresso-700: #633e2b;
+    --color-espresso-800: #4b2f22;
+    --color-espresso-900: #332018;
+    --color-espresso-950: #1e120d;
+
+    --color-cream-50: #fdfcfa;
+    --color-cream-100: #f8f5ef;
+    --color-cream-200: #efe8dc;
+
+    /* Editorial Public Portal Tokens (BRISE. Brand Palette) */
+    --color-parchment: #f6f1e7;
+    --color-parchment-light: #faf7f1;
+    --color-brise-cream: #f6f1e7;
+    --color-brise-surface: #faf7f1;
+    --color-ivory: #fffdfa;
+    --color-sand: #efe7d8;
+    --color-ink: #241a15;
+    --color-burgundy: #6b1d23;
+    --color-burgundy-dark: #54151a;
+    --color-maroon: #6b1d23;
+    --color-maroon-soft: #54151a;
+    --color-khaki: #c9b294;
+    --color-muted-mono: #6e6259;
+    --color-hairline: rgba(36, 26, 21, 0.14);
+}
+
+[x-cloak] {
+    display: none !important;
+}
+
+.no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+@keyframes brise-compass-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes brise-compass-spin-reverse {
+    from {
+        transform: rotate(360deg);
+    }
+    to {
+        transform: rotate(0deg);
+    }
+}
+
+.compass-orbit {
+    animation: brise-compass-spin 110s linear infinite;
+    transform-origin: center;
+}
+
+.compass-orbit-reverse {
+    animation: brise-compass-spin-reverse 150s linear infinite;
+    transform-origin: center;
+}
+
+/* Modern Bistro Print — Continuous Canvas & Burgundy Tile Textures */
+.bg-brise-canvas {
+    background-color: #f6f1e7;
+    background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E"),
+        linear-gradient(to right, rgba(36, 26, 21, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(36, 26, 21, 0.08) 1px, transparent 1px);
+    background-size: 220px 220px, 48px 48px, 48px 48px;
+    background-repeat: repeat;
+}
+
+.bg-brise-canvas-soft {
+    background-color: #f6f1e7;
+    background-image:
+        linear-gradient(to right, rgba(36, 26, 21, 0.028) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(36, 26, 21, 0.028) 1px, transparent 1px);
+    background-size: 48px 48px;
+    background-repeat: repeat;
+}
+
+.bg-burgundy-tile {
+    background-color: #6b1d23;
+    background-image:
+        linear-gradient(to right, rgba(246, 241, 231, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(246, 241, 231, 0.06) 1px, transparent 1px);
+    background-size: 48px 48px;
+}
+
+@media print {
+    .bg-brise-canvas,
+    .bg-brise-canvas-soft {
+        background: #ffffff !important;
+        background-image: none !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .compass-orbit,
+    .compass-orbit-reverse {
+        animation: none !important;
+    }
+}

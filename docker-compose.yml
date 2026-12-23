@@ -1,0 +1,102 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: brise-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-brise}
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - brise_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d ${DB_DATABASE:-brise}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - brise-net
+
+  redis:
+    image: redis:8-alpine
+    container_name: brise-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - brise_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - brise-net
+
+  web:
+    image: php:8.4-cli
+    container_name: brise-web
+    restart: unless-stopped
+    working_dir: /var/www/html
+    command: php artisan serve --host=0.0.0.0 --port=8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/var/www/html
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_DEMO_MODE: ${APP_DEMO_MODE:-true}
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-brise}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      AI_DRIVER: ${AI_DRIVER:-mock}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:8001}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-change-me-in-production}
+      AI_TIMEOUT: ${AI_TIMEOUT:-8}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - brise-net
+
+  # Layanan FastAPI AI (dijalankan oleh rekan tim AI).
+  # Aktifkan dengan: docker compose --profile ai up -d
+  ai-service:
+    image: ${AI_IMAGE:-brise-ai:latest}
+    build:
+      context: ${AI_SERVICE_CONTEXT:-../brise-ai}
+    container_name: brise-ai-service
+    profiles:
+      - ai
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: postgresql://${DB_USERNAME:-postgres}:${DB_PASSWORD:-secret}@postgres:5432/${DB_DATABASE:-brise}
+      REDIS_URL: redis://redis:6379/0
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-change-me-in-production}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - brise-net
+
+volumes:
+  brise_pgdata:
+  brise_redisdata:
+
+networks:
+  brise-net:
+    driver: bridge

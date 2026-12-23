@@ -1,0 +1,35 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class RecipeBom extends Model
+{
+    protected $table = 'recipe_bom';
+
+    protected $fillable = [
+        'menu_item_id',
+        'ingredient_id',
+        'quantity_required',
+        'unit',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'quantity_required' => 'decimal:3',
+        ];
+    }
+
+    public function menuItem(): BelongsTo
+    {
+        return $this->belongsTo(MenuItem::class);
+    }
+
+    public function ingredient(): BelongsTo
+    {
+        return $this->belongsTo(Ingredient::class);
+    }
+}
