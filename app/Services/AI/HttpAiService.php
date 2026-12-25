@@ -18,83 +18,142 @@ class HttpAiService implements AiServiceInterface
 
     private readonly int $timeoutSeconds;
 
+    private readonly int $forecastTimeoutSeconds;
+
     public function __construct()
     {
         $this->baseUrl = rtrim((string) config('services.ai.base_url', 'http://127.0.0.1:8001'), '/');
         $this->token = (string) config('services.ai.token', '');
-        $this->timeoutSeconds = max(3, min(10, (int) config('services.ai.timeout', 8)));
+        $this->timeoutSeconds = max(3, min(60, (int) config('services.ai.timeout', 20)));
+        $this->forecastTimeoutSeconds = max(15, min(300, (int) config('services.ai.forecast_timeout', 120)));
     }
 
-    public function triggerForecast(int $horizonDays = 14, ?array $ingredientIds = null): array
+    public function healthCheck(): array
     {
-        return $this->post('/api/v1/forecast/trigger', [
-            'horizon_days' => $horizonDays,
-            'ingredient_ids' => $ingredientIds,
-        ], function (): array {
-            $latest = ForecastRun::latest('run_at')->first();
-
-            return [
-                'run_code' => $latest?->run_code,
-                'horizon_days' => $latest?->horizon_days ?? 14,
-                'model_used' => $latest?->model_used,
-                'wape' => $latest?->wape,
-                'mae' => $latest?->mae,
-                'confidence_status' => $latest?->confidence_status ?? 'low_confidence',
-            ];
-        });
+        return $this->execute('get', '/api/v1/health', [], fn (): array => [
+            'status' => 'offline',
+            'message' => 'Layanan AI FastAPI belum dapat dijangkau.',
+        ], timeoutOverride: 4);
     }
 
-    public function fetchLatestForecast(?string $runCode = null): array
+    public function recommendMenu(string $sessionId, string $prompt, array $context = []): array
     {
-        return $this->get('/api/v1/forecast/latest', array_filter([
-            'run_code' => $runCode,
-        ]), function () use ($runCode): array {
-            $query = ForecastRun::with('results');
-            $run = $runCode
-                ? $query->where('run_code', $runCode)->first()
-                : $query->latest('run_at')->first();
-
-            return [
-                'forecast_run' => $run?->toArray(),
-            ];
-        });
+        return $this->execute('post', '/api/v1/concierge/menu-recommend', [
+            'session_id' => $sessionId,
+            'prompt' => $prompt,
+            'context' => $context,
+        ], fn (): array => [
+            'session_id' => $sessionId,
+            'reply_text' => 'Layanan Agentic AI FastAPI sedang tidak terhubung. Menampilkan kurasi dari katalog menu aktif BRISE.',
+            'extracted_preferences' => [],
+            'recommendations' => [],
+            'tool_steps' => ['Koneksi FastAPI tidak tersedia, beralih ke pembacaan katalog database'],
+        ]);
     }
 
-    public function runProactiveOpsCheck(array $context = []): array
+    public function handleBookingChat(string $sessionId, string $message, array $context = []): array
     {
-        return $this->post('/api/v1/ops/proactive-check', $context, fn (): array => [
-            'proposals' => [],
-            'checked_ingredients' => 0,
-            'below_rop_count' => 0,
+        return $this->execute('post', '/api/v1/concierge/booking-chat', [
+            'session_id' => $sessionId,
+            'message' => $message,
+            'context' => $context,
+        ], fn (): array => [
+            'session_id' => $sessionId,
+            'reply_text' => 'Layanan AI FastAPI sedang tidak terhubung. Anda tetap dapat mengecek dan mengunci meja menggunakan panel parameter di sisi kanan.',
+            'intent' => 'manual_fallback',
+            'extracted_slots' => [],
+        ]);
+    }
+
+    public function handlePartnershipChat(string $sessionId, string $message, array $context = []): array
+    {
+        return $this->execute('post', '/api/v1/concierge/partnership-chat', [
+            'session_id' => $sessionId,
+            'message' => $message,
+            'context' => $context,
+        ], fn (): array => [
+            'session_id' => $sessionId,
+            'reply_text' => 'Asisten diskusi kerja sama sedang tidak terhubung. Silakan lengkapi formulir pengajuan dan unggah PDF proposal di panel kanan.',
+            'extracted_params' => [],
         ]);
     }
 
     public function evaluatePartnershipInquiry(int $inquiryId, array $inquiryPayload): array
     {
-        return $this->post('/api/v1/partnerships/evaluate', [
+        return $this->execute('post', '/api/v1/concierge/partnership', [
             'inquiry_id' => $inquiryId,
             'inquiry' => $inquiryPayload,
         ], fn (): array => [
             'inquiry_id' => $inquiryId,
             'fit_score' => null,
-            'extracted_params' => null,
+            'extracted_params' => [],
             'draft_reply' => null,
             'recommended_tier' => 2,
         ]);
     }
 
-    public function handleReservationChatTurn(string $sessionId, string $message, array $context = []): array
+    public function runNhitsForecast(int $horizonDays = 30, ?array $ingredientIds = null, ?int $triggeredBy = null): array
     {
-        return $this->post('/api/v1/reservations/chat-turn', [
-            'session_id' => $sessionId,
-            'message' => $message,
-            'context' => $context,
-        ], fn () => [
-            'session_id' => $sessionId,
-            'reply_text' => 'Asisten AI sedang tidak terhubung. Silakan isi form reservasi langsung agar tim kami segera memprosesnya.',
-            'intent' => 'fallback_manual_form',
-            'extracted_slots' => [],
+        return $this->execute('post', '/api/v1/forecasts/run-nhits', [
+            'horizon_days' => $horizonDays,
+            'ingredient_ids' => $ingredientIds,
+            'triggered_by' => $triggeredBy,
+        ], function (): array {
+            $latest = ForecastRun::latest('run_at')->first();
+
+            return [
+                'forecast_run_id' => $latest?->id,
+                'run_code' => $latest?->run_code,
+                'horizon_days' => $latest?->horizon_days ?? 30,
+                'model_used' => $latest?->model_used,
+                'wape' => $latest?->wape,
+                'mae' => $latest?->mae,
+                'mape' => $latest?->mape,
+                'confidence_status' => $latest?->confidence_status ?? 'low_confidence',
+                'alerts_created' => 0,
+                'orders_dispatched' => 0,
+            ];
+        }, timeoutOverride: $this->forecastTimeoutSeconds);
+    }
+
+    public function evaluateSupplyChainAlerts(?int $forecastRunId = null, ?int $triggeredBy = null): array
+    {
+        return $this->execute('post', '/api/v1/supply-chain/evaluate-alerts', [
+            'forecast_run_id' => $forecastRunId,
+            'triggered_by' => $triggeredBy,
+        ], fn (): array => [
+            'alerts_created' => 0,
+            'orders_created' => 0,
+            'orders_auto_dispatched' => 0,
+            'message' => 'Layanan AI FastAPI sedang tidak terhubung.',
         ]);
+    }
+
+    public function dispatchSupplierPo(int $orderId, ?int $ownerId = null, ?string $note = null): array
+    {
+        return $this->execute('post', "/api/v1/supply-chain/dispatch-po/{$orderId}", [
+            'owner_id' => $ownerId,
+            'note' => $note,
+        ], fn (): array => [
+            'order_id' => $orderId,
+            'dispatched' => false,
+            'message' => 'Gagal menghubungi layanan FastAPI untuk mengirim PO ke mitra pemasok.',
+        ]);
+    }
+
+    public function executeOwnerCommand(int $ownerId, string $command, array $context = []): array
+    {
+        return $this->execute('post', '/api/v1/owner/command', [
+            'owner_id' => $ownerId,
+            'command' => $command,
+            'context' => $context,
+        ], fn (): array => [
+            'intent' => 'service_unavailable',
+            'status' => 'failed',
+            'tool_steps' => ['Menghubungi layanan Executive Command Agent FastAPI (gagal terhubung)'],
+            'reply_text' => 'Layanan AI FastAPI sedang tidak terhubung sehingga perintah eksekutif belum dapat dieksekusi oleh agen. Periksa koneksi FastAPI lalu coba lagi.',
+            'execution_result' => null,
+        ], timeoutOverride: max(30, $this->timeoutSeconds));
     }
 
     public function resumeProposalDecision(
@@ -104,7 +163,7 @@ class HttpAiService implements AiServiceInterface
         ?string $rejectionReason = null,
         ?int $decidedByUserId = null,
     ): array {
-        return $this->post('/api/v1/proposals/resume', [
+        return $this->execute('post', '/api/v1/proposals/resume', [
             'ai_proposal_ref' => $aiProposalRef,
             'decision' => $decision,
             'edited_payload' => $editedPayload,
@@ -113,47 +172,21 @@ class HttpAiService implements AiServiceInterface
         ], fn (): array => [
             'ai_proposal_ref' => $aiProposalRef,
             'decision' => $decision,
-            'resumed_status' => 'queued_local_sync',
+            'resumed_status' => 'pending_sync',
             'sync_pending' => true,
         ]);
     }
 
-    public function healthCheck(): array
+    private function client(?int $timeoutOverride = null): PendingRequest
     {
-        return $this->get('/api/v1/health', [], fn (): array => [
-            'status' => 'offline',
-            'message' => 'Layanan AI sedang tidak terhubung.',
-        ]);
-    }
+        $timeout = $timeoutOverride ?? $this->timeoutSeconds;
 
-    private function client(): PendingRequest
-    {
         return Http::baseUrl($this->baseUrl)
             ->withToken($this->token)
             ->acceptJson()
             ->asJson()
-            ->timeout($this->timeoutSeconds)
-            ->connectTimeout(min(4, $this->timeoutSeconds));
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     * @param  callable(): array<string, mixed>  $fallback
-     * @return array<string, mixed>
-     */
-    private function post(string $endpoint, array $payload, callable $fallback): array
-    {
-        return $this->execute('post', $endpoint, $payload, $fallback);
-    }
-
-    /**
-     * @param  array<string, mixed>  $query
-     * @param  callable(): array<string, mixed>  $fallback
-     * @return array<string, mixed>
-     */
-    private function get(string $endpoint, array $query, callable $fallback): array
-    {
-        return $this->execute('get', $endpoint, $query, $fallback);
+            ->timeout($timeout)
+            ->connectTimeout(min(4, $timeout));
     }
 
     /**
@@ -162,14 +195,19 @@ class HttpAiService implements AiServiceInterface
      * @param  callable(): array<string, mixed>  $fallback
      * @return array<string, mixed>
      */
-    private function execute(string $method, string $endpoint, array $data, callable $fallback): array
-    {
+    private function execute(
+        string $method,
+        string $endpoint,
+        array $data,
+        callable $fallback,
+        ?int $timeoutOverride = null,
+    ): array {
         $startedAt = microtime(true);
 
         try {
             $response = $method === 'post'
-                ? $this->client()->post($endpoint, $data)
-                : $this->client()->get($endpoint, $data);
+                ? $this->client($timeoutOverride)->post($endpoint, $data)
+                : $this->client($timeoutOverride)->get($endpoint, $data);
 
             $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
 
@@ -178,13 +216,12 @@ class HttpAiService implements AiServiceInterface
 
                 return array_merge(is_array($body) ? $body : [], [
                     'ai_connected' => true,
-                    'driver' => 'http',
                     'fallback_used' => false,
                     'latency_ms' => $latencyMs,
                 ]);
             }
 
-            Log::warning('AI service returned non-success status', [
+            Log::warning('FastAPI AI service returned non-success status', [
                 'endpoint' => $endpoint,
                 'status' => $response->status(),
                 'body' => $response->body(),
@@ -192,14 +229,14 @@ class HttpAiService implements AiServiceInterface
 
             return $this->buildFallbackResponse($fallback(), $response->status(), $latencyMs);
         } catch (ConnectionException $e) {
-            Log::warning('AI service connection failed/timed out', [
+            Log::warning('FastAPI AI service connection failed', [
                 'endpoint' => $endpoint,
                 'error' => $e->getMessage(),
             ]);
 
             return $this->buildFallbackResponse($fallback(), 503, (int) round((microtime(true) - $startedAt) * 1000));
         } catch (Throwable $e) {
-            Log::error('Unexpected error calling AI service', [
+            Log::error('Unexpected error calling FastAPI AI service', [
                 'endpoint' => $endpoint,
                 'error' => $e->getMessage(),
             ]);
@@ -216,10 +253,9 @@ class HttpAiService implements AiServiceInterface
     {
         return array_merge($fallbackData, [
             'ai_connected' => false,
-            'driver' => 'http',
             'fallback_used' => true,
             'upstream_status' => $httpStatus,
-            'banner_message' => 'Layanan AI sedang tidak terhubung. Menampilkan data historis & peramalan terakhir dari database.',
+            'banner_message' => 'Gangguan koneksi ke layanan AI FastAPI. Menampilkan data historis dan hasil peramalan terakhir dari Supabase PostgreSQL.',
             'latency_ms' => $latencyMs,
         ]);
     }

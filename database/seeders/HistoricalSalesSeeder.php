@@ -18,63 +18,57 @@ class HistoricalSalesSeeder extends Seeder
             return;
         }
 
-        $menus = MenuItem::with('recipeBoms')->get();
-        $ingredients = Ingredient::query()->get()->keyBy('id');
-        $managerId = User::where('email', 'manager@brise.id')->value('id');
+        // Seed 90 days of historical sales on core BOM-linked menus so N-HiTS 30d has a 90d lookback window.
+        $menus = MenuItem::with('recipeBoms')
+            ->whereIn('sku', [
+                'MNU-01', 'MNU-02', 'MNU-03', 'MNU-04', 'MNU-05', 'MNU-06', 'MNU-07',
+                'MNU-08', 'MNU-09', 'MNU-10', 'MNU-11', 'MNU-12', 'MNU-13', 'MNU-14',
+            ])
+            ->orderBy('sku')
+            ->get();
 
-        $paymentMethods = ['qris', 'qris', 'qris', 'cash', 'debit'];
+        if ($menus->isEmpty()) {
+            return;
+        }
+
+        $ingredients = Ingredient::query()->get()->keyBy('id');
+        $managerId = User::where('role', User::ROLE_MANAGER)->value('id');
+        $paymentMethods = ['qris', 'qris', 'qris', 'cash', 'debit', 'transfer'];
+
         $salesBatch = [];
         $movementBatch = [];
-
-        // Track running stock backward/forward deterministically for realistic stock_after
         $stockTracker = $ingredients->mapWithKeys(fn ($ing) => [$ing->id => (float) $ing->current_stock])->toArray();
 
-        $days = 75;
+        $days = 90;
         $now = now()->startOfDay();
         $txCounter = 1;
 
         for ($d = $days; $d >= 1; $d--) {
             $date = $now->copy()->subDays($d);
+            $dayOfMonth = (int) $date->day;
             $isWeekend = $date->isFriday() || $date->isSaturday() || $date->isSunday();
+            $isPayday = $dayOfMonth >= 25 || $dayOfMonth <= 5;
+            $isMidMonthDip = $dayOfMonth >= 16 && $dayOfMonth <= 22;
 
-            // Weekend traffic is ~1.5x busier than weekday
-            $txCountForDay = $isWeekend ? (34 + ($d % 9)) : (20 + ($d % 7));
-
-            // Restock perishable & staple items periodically (every 3 days)
-            if ($d % 3 === 0) {
-                foreach ($ingredients as $ing) {
-                    $restockQty = $ing->category === 'perishable'
-                        ? (float) ($ing->reorder_point * 1.1)
-                        : (float) ($ing->reorder_point * 0.6);
-
-                    $stockTracker[$ing->id] = ($stockTracker[$ing->id] ?? 0) + $restockQty;
-                    $movementBatch[] = [
-                        'ingredient_id' => $ing->id,
-                        'movement_type' => 'in',
-                        'quantity_delta' => round($restockQty, 3),
-                        'stock_after' => round($stockTracker[$ing->id], 3),
-                        'reference_type' => 'po',
-                        'reference_id' => null,
-                        'notes' => 'Penerimaan stok rutin pemasok',
-                        'occurred_at' => $date->copy()->setTime(7, 30),
-                        'created_by' => $managerId,
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ];
-                }
+            $baseTx = $isWeekend ? 44 : 28;
+            if ($isPayday) {
+                $baseTx = (int) round($baseTx * 1.14);
+            } elseif ($isMidMonthDip) {
+                $baseTx = (int) round($baseTx * 0.91);
             }
+            $txCountForDay = $baseTx + (($d * 3) % 7);
+
+            $dailyIngredientUsage = [];
 
             for ($i = 0; $i < $txCountForDay; $i++) {
-                // Weighted selection: signature coffee sells more often
                 $menuIdx = ($i + $d) % $menus->count();
                 if ($i % 3 === 0) {
-                    $menuIdx = $i % 4; // bias toward top 4 coffees
+                    $menuIdx = $i % 5;
                 }
                 $menu = $menus[$menuIdx];
-
-                $qty = ($isWeekend && $i % 5 === 0) ? 2 : 1;
+                $qty = ($isWeekend && $i % 4 === 0) ? 2 : 1;
                 $total = $menu->price_idr * $qty;
-                $hour = 8 + (($i * 7) % 14); // 08:00 - 21:00
+                $hour = 8 + (($i * 7) % 14);
                 $minute = ($i * 13) % 60;
                 $soldAt = $date->copy()->setTime($hour, $minute);
 
@@ -87,37 +81,30 @@ class HistoricalSalesSeeder extends Seeder
                     'discount_idr' => 0,
                     'payment_method' => $paymentMethods[($i + $d) % count($paymentMethods)],
                     'sold_at' => $soldAt,
+                    'recorded_by' => $managerId,
                     'created_at' => $soldAt,
                     'updated_at' => $soldAt,
                 ];
 
-                // Aggregate BOM deduction per day/tx
                 foreach ($menu->recipeBoms as $bom) {
-                    $delta = -1 * (float) $bom->quantity_required * $qty;
-                    $current = max(0.0, ($stockTracker[$bom->ingredient_id] ?? 0) + $delta);
-                    $stockTracker[$bom->ingredient_id] = $current;
+                    $deduct = (float) $bom->quantity_required * $qty;
+                    $dailyIngredientUsage[$bom->ingredient_id] = ($dailyIngredientUsage[$bom->ingredient_id] ?? 0.0) + $deduct;
                 }
             }
 
-            // Record daily summary stock_out per ingredient to keep stock_movements concise & fast
-            foreach ($ingredients as $ing) {
-                $dailyOut = $isWeekend ? 45 : 28;
-                if ($ing->unit === 'pcs') {
-                    $dailyOut = $isWeekend ? 14 : 8;
-                } elseif ($ing->unit === 'ml') {
-                    $dailyOut = $isWeekend ? 3200 : 1900;
-                } elseif ($ing->unit === 'gram') {
-                    $dailyOut = $isWeekend ? 650 : 380;
+            foreach ($dailyIngredientUsage as $ingredientId => $usedQty) {
+                $ing = $ingredients->get($ingredientId);
+                if (! $ing) {
+                    continue;
                 }
-
                 $movementBatch[] = [
-                    'ingredient_id' => $ing->id,
-                    'movement_type' => 'out',
-                    'quantity_delta' => -$dailyOut,
-                    'stock_after' => max(0, round((float) $ing->current_stock, 3)),
+                    'ingredient_id' => $ingredientId,
+                    'movement_type' => 'sale_deduction',
+                    'quantity_delta' => -round($usedQty, 3),
+                    'stock_after' => max(0.0, round((float) ($stockTracker[$ingredientId] ?? 0), 3)),
                     'reference_type' => 'sales_daily',
                     'reference_id' => null,
-                    'notes' => 'Pemakaian harian berdasarkan penjualan POS',
+                    'notes' => 'Akumulasi pemakaian BOM harian',
                     'occurred_at' => $date->copy()->setTime(22, 0),
                     'created_by' => $managerId,
                     'created_at' => $now,

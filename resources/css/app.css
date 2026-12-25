@@ -3,29 +3,55 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
+:root {
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-serif: 'Cormorant Garamond', Georgia, Cambria, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --color-brand-primary: #6b1d23;
+    --color-brand-primary-hover: #54151a;
+    --color-brand-secondary: #c9b294;
+    --color-brand-ink: #241a15;
+    --color-brand-roast: #1b130f;
+
+    --color-bg-app: #f6f1e7;
+    --color-bg-surface: #fffdfa;
+    --color-bg-surface-alt: #faf7f1;
+    --color-bg-subtle: #efe7d8;
+    --color-bg-hover: #f3ece0;
+    --color-bg-selected: #efe7d8;
+    --color-bg-disabled: #e8e0d2;
+    --color-bg-inverse: #241a15;
+
+    --color-border-hairline: rgba(36, 26, 21, 0.14);
+    --color-border-subtle: rgba(36, 26, 21, 0.10);
+    --color-border-strong: rgba(36, 26, 21, 0.22);
+    --color-border-focus: #6b1d23;
+
+    --color-text-primary: #241a15;
+    --color-text-secondary: #6e6259;
+    --color-text-disabled: #a89c90;
+    --color-text-inverse: #f6f1e7;
+    --color-text-inverse-secondary: #c9b294;
+    --color-text-link: #6b1d23;
+    --color-text-on-brand: #faf7f1;
+
+    --color-status-success: #065f46;
+    --color-status-success-bg: #ecfdf5;
+    --color-status-success-border: #a7f3d0;
+    --color-status-warning: #92400e;
+    --color-status-warning-bg: #fffbeb;
+    --color-status-warning-border: #fde68a;
+    --color-status-danger: #9f1239;
+    --color-status-danger-bg: #fff1f2;
+    --color-status-danger-border: #fecdd3;
+}
+
 @theme {
-    --font-sans: 'Plus Jakarta Sans', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
-        'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Cormorant Garamond', 'Playfair Display', Georgia, Cambria, 'Times New Roman', Times, serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-serif: 'Cormorant Garamond', Georgia, Cambria, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    --color-espresso-50: #faf7f5;
-    --color-espresso-100: #f3ece6;
-    --color-espresso-200: #e5d5c8;
-    --color-espresso-300: #d1b59e;
-    --color-espresso-400: #b88e6d;
-    --color-espresso-500: #9e6e4b;
-    --color-espresso-600: #7f5338;
-    --color-espresso-700: #633e2b;
-    --color-espresso-800: #4b2f22;
-    --color-espresso-900: #332018;
-    --color-espresso-950: #1e120d;
-
-    --color-cream-50: #fdfcfa;
-    --color-cream-100: #f8f5ef;
-    --color-cream-200: #efe8dc;
-
-    /* Editorial Public Portal Tokens (BRISE. Brand Palette) */
     --color-parchment: #f6f1e7;
     --color-parchment-light: #faf7f1;
     --color-brise-cream: #f6f1e7;
@@ -33,10 +59,9 @@
     --color-ivory: #fffdfa;
     --color-sand: #efe7d8;
     --color-ink: #241a15;
+    --color-roast: #1b130f;
     --color-burgundy: #6b1d23;
     --color-burgundy-dark: #54151a;
-    --color-maroon: #6b1d23;
-    --color-maroon-soft: #54151a;
     --color-khaki: #c9b294;
     --color-muted-mono: #6e6259;
     --color-hairline: rgba(36, 26, 21, 0.14);
@@ -55,35 +80,7 @@
     display: none;
 }
 
-@keyframes brise-compass-spin {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-@keyframes brise-compass-spin-reverse {
-    from {
-        transform: rotate(360deg);
-    }
-    to {
-        transform: rotate(0deg);
-    }
-}
-
-.compass-orbit {
-    animation: brise-compass-spin 110s linear infinite;
-    transform-origin: center;
-}
-
-.compass-orbit-reverse {
-    animation: brise-compass-spin-reverse 150s linear infinite;
-    transform-origin: center;
-}
-
-/* Modern Bistro Print — Continuous Canvas & Burgundy Tile Textures */
+/* Bistro print canvas for customer pages and softer analytical ledger for internal workspace. */
 .bg-brise-canvas {
     background-color: #f6f1e7;
     background-image:
@@ -111,6 +108,32 @@
     background-size: 48px 48px;
 }
 
+@layer base {
+    a[href],
+    button:not(:disabled),
+    select:not(:disabled),
+    summary,
+    label[for],
+    input[type='checkbox']:not(:disabled),
+    input[type='radio']:not(:disabled),
+    [role='button']:not([aria-disabled='true']),
+    [role='tab']:not([aria-disabled='true']) {
+        cursor: pointer;
+    }
+
+    button:disabled,
+    input:disabled,
+    select:disabled,
+    textarea:disabled {
+        cursor: not-allowed;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-border-focus);
+        outline-offset: 2px;
+    }
+}
+
 @media print {
     .bg-brise-canvas,
     .bg-brise-canvas-soft {
@@ -120,8 +143,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .compass-orbit,
-    .compass-orbit-reverse {
-        animation: none !important;
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

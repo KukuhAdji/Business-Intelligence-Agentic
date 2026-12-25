@@ -10,23 +10,20 @@ class PartnershipInquiryPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->isOwner() || $user->isStoreManager();
+        return $user->isOwner() || $user->isManager();
     }
 
     public function sendClarification(User $user, PartnershipInquiry $inquiry): Response
     {
-        return ($user->isOwner() || $user->isStoreManager())
+        return ($user->isOwner() || $user->isManager())
             ? Response::allow()
             : Response::deny('Anda tidak memiliki izin untuk mengirim balasan klarifikasi.');
     }
 
-    /**
-     * Hard-gate Tingkat 3: hanya Owner yang boleh mengambil keputusan final & mengunci ruang kemitraan.
-     */
     public function decideFinal(User $user, PartnershipInquiry $inquiry): Response
     {
         return $user->isOwner()
             ? Response::allow()
-            : Response::deny('Keputusan final kemitraan & penguncian jadwal ruang (Tingkat 3) hanya dapat dilakukan oleh Owner.');
+            : Response::deny('Keputusan final kerja sama dan penguncian jadwal ruang hanya dapat dilakukan oleh Pemilik.');
     }
 }

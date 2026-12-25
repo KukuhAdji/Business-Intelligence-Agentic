@@ -29,10 +29,10 @@ class ProposalDecisionService
         $startedAt = microtime(true);
 
         try {
-            $result = $this->aiService->runProactiveOpsCheck([
-                'triggered_by_user_id' => $actor->id,
-                'triggered_by_role' => $actor->role,
-            ]);
+            $result = $this->aiService->evaluateSupplyChainAlerts(
+                forecastRunId: null,
+                triggeredBy: $actor->id,
+            );
         } catch (Throwable $e) {
             $executionMs = (int) round((microtime(true) - $startedAt) * 1000);
 

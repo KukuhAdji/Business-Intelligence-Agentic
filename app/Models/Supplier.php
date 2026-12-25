@@ -12,6 +12,7 @@ class Supplier extends Model
         'name',
         'contact_name',
         'phone',
+        'whatsapp_number',
         'email',
         'address',
         'lead_time_days',
@@ -32,5 +33,15 @@ class Supplier extends Model
     public function ingredients(): HasMany
     {
         return $this->hasMany(Ingredient::class, 'preferred_supplier_id');
+    }
+
+    public function supplierOrders(): HasMany
+    {
+        return $this->hasMany(SupplierOrder::class);
+    }
+
+    public function communications(): HasMany
+    {
+        return $this->hasMany(SupplierCommunication::class);
     }
 }

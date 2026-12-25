@@ -16,6 +16,7 @@ class SalesTransaction extends Model
         'discount_idr',
         'payment_method',
         'sold_at',
+        'recorded_by',
     ];
 
     protected function casts(): array
@@ -32,5 +33,10 @@ class SalesTransaction extends Model
     public function menuItem(): BelongsTo
     {
         return $this->belongsTo(MenuItem::class);
+    }
+
+    public function recorder(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recorded_by');
     }
 }

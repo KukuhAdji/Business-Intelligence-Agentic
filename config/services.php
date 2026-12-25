@@ -36,10 +36,17 @@ return [
     ],
 
     'ai' => [
-        'driver' => env('AI_DRIVER', 'mock'),
         'base_url' => env('AI_SERVICE_URL', env('AI_BASE_URL', 'http://127.0.0.1:8001')),
         'token' => env('AI_SERVICE_TOKEN', ''),
-        'timeout' => (int) env('AI_TIMEOUT', 8),
+        'timeout' => (int) env('AI_TIMEOUT', 20),
+        'forecast_timeout' => (int) env('AI_FORECAST_TIMEOUT', 120),
+        'webhook_secret' => env('AI_WEBHOOK_SECRET', ''),
+    ],
+
+    'google' => [
+        'client_id' => env('GOOGLE_CLIENT_ID'),
+        'client_secret' => env('GOOGLE_CLIENT_SECRET'),
+        'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
 ];

@@ -29,6 +29,11 @@ class ReservationChatRequest extends FormRequest
             'table_id' => ['nullable', 'integer', 'exists:tables,id'],
             'is_vip' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:500'],
+            'preselected_menus' => ['nullable', 'array', 'max:20'],
+            'preselected_menus.*.sku' => ['required_with:preselected_menus', 'string', 'max:40'],
+            'preselected_menus.*.name' => ['required_with:preselected_menus', 'string', 'max:120'],
+            'preselected_menus.*.qty' => ['required_with:preselected_menus', 'integer', 'min:1', 'max:50'],
+            'preselected_menus.*.price_idr' => ['nullable', 'integer', 'min:0'],
         ];
     }
 }

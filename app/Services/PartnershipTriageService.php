@@ -6,6 +6,7 @@ use App\Contracts\AiServiceInterface;
 use App\Models\AgentActionProposal;
 use App\Models\AgentAuditLog;
 use App\Models\AgentMemory;
+use App\Models\AppNotification;
 use App\Models\CafeTable;
 use App\Models\PartnershipInquiry;
 use App\Models\Reservation;
@@ -43,7 +44,7 @@ class PartnershipTriageService
      * @param  array<string, mixed>  $validated
      * @return array{inquiry: PartnershipInquiry, ai_connected: bool, response_time_ms: int}
      */
-    public function submitPublicInquiry(array $validated, ?UploadedFile $proposalFile = null): array
+    public function submitPublicInquiry(array $validated, ?UploadedFile $proposalFile = null, ?int $userId = null): array
     {
         $startedAt = microtime(true);
 
@@ -58,10 +59,12 @@ class PartnershipTriageService
         $revenueShareScheme = $this->sanitizeText((string) ($validated['revenue_share_scheme'] ?? ''), 255);
 
         $attachmentMeta = null;
+        $proposalPdfPath = null;
         $extractedFileText = '';
 
         if ($proposalFile !== null) {
-            $storedPath = $proposalFile->store('partnerships', 'local');
+            $storedPath = $proposalFile->store('partnership-proposals', 'public');
+            $proposalPdfPath = $storedPath;
             $ext = strtolower($proposalFile->getClientOriginalExtension());
             $attachmentMeta = [
                 'original_name' => $this->sanitizeText($proposalFile->getClientOriginalName(), 120),
@@ -80,27 +83,39 @@ class PartnershipTriageService
 
         $combinedDescription = $description;
         if ($extractedFileText !== '') {
-            $combinedDescription = trim($combinedDescription."\n\n[Ringkasan Berkas Proposal TXT]\n".$extractedFileText);
+            $combinedDescription = trim($combinedDescription."\n\n[Ringkasan Berkas Proposal]\n".$extractedFileText);
         }
 
         $inquiry = PartnershipInquiry::create([
             'inquiry_code' => $this->generateInquiryCode(),
+            'user_id' => $userId,
             'organization_name' => $orgName,
             'contact_name' => $contactName,
             'contact_email' => $contactEmail !== '' ? $contactEmail : null,
             'contact_phone' => $contactPhone,
             'event_title' => $eventTitle,
             'event_type' => $eventType !== '' ? $eventType : 'community_event',
-            'description' => $combinedDescription !== '' ? $combinedDescription : 'Pengajuan proposal kemitraan melalui portal publik.',
+            'description' => $combinedDescription !== '' ? $combinedDescription : 'Pengajuan proposal kerja sama melalui halaman pelanggan.',
             'requested_date' => $validated['requested_date'] ?? null,
             'guests_estimate' => isset($validated['guests_estimate']) ? (int) $validated['guests_estimate'] : null,
             'budget_idr' => isset($validated['budget_idr']) ? (int) $validated['budget_idr'] : null,
+            'proposal_pdf_path' => $proposalPdfPath,
             'status' => 'new',
             'extracted_params' => array_filter([
                 'space_needs' => $spaceNeeds !== '' ? $spaceNeeds : null,
                 'revenue_share_scheme' => $revenueShareScheme !== '' ? $revenueShareScheme : null,
                 'attachment' => $attachmentMeta,
             ], fn ($v) => $v !== null),
+        ]);
+
+        AppNotification::create([
+            'recipient_id' => null,
+            'role_target' => User::ROLE_OWNER,
+            'type' => 'partnership_new',
+            'title' => "Pengajuan Kerja Sama Baru: {$inquiry->organization_name}",
+            'body' => "{$inquiry->event_title} ({$inquiry->guests_estimate} peserta) diajukan untuk {$inquiry->requested_date?->translatedFormat('d M Y')}.",
+            'action_url' => '/owner/keputusan-bisnis',
+            'payload' => ['inquiry_code' => $inquiry->inquiry_code],
         ]);
 
         $aiConnected = false;

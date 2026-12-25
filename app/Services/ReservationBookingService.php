@@ -113,8 +113,8 @@ class ReservationBookingService
                 'tier' => 2,
                 'auto_lock' => false,
                 'rule_label' => $isVip
-                    ? 'Tamu VIP — Eskalasi ke Store Manager (tidak auto-lock)'
-                    : 'Grup > 15 orang — Eskalasi ke Store Manager (tidak auto-lock)',
+                    ? 'Tamu VIP: Eskalasi ke Manager (tanpa kunci otomatis)'
+                    : 'Grup > 15 orang: Eskalasi ke Manager (tanpa kunci otomatis)',
             ];
         }
 
@@ -123,7 +123,7 @@ class ReservationBookingService
                 'status' => 'pending_approval',
                 'tier' => 2,
                 'auto_lock' => true,
-                'rule_label' => "Grup 7–15 orang — Antrean Persetujuan Tingkat 2",
+                'rule_label' => 'Grup 7-15 orang: Antrean Persetujuan Manager (Tingkat 2)',
             ];
         }
 
@@ -131,7 +131,7 @@ class ReservationBookingService
             'status' => 'confirmed',
             'tier' => 1,
             'auto_lock' => true,
-            'rule_label' => "Grup ≤ {$maxAuto} orang — Konfirmasi Otomatis Tingkat 1",
+            'rule_label' => "Grup <= {$maxAuto} orang: Terkunci Otomatis (Tingkat 1)",
         ];
     }
 
@@ -405,6 +405,30 @@ class ReservationBookingService
         });
     }
 
+    public function checkInReservation(Reservation $reservation, User $actor): Reservation
+    {
+        return DB::transaction(function () use ($reservation, $actor): Reservation {
+            $locked = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
+            $locked->update([
+                'status' => 'completed',
+                'checked_in_at' => now(),
+            ]);
+
+            $this->recordAuditLog(
+                toolName: 'reservation_checkin',
+                actorType: 'user',
+                actorId: $actor->id,
+                tier: 1,
+                inputSummary: ['booking_code' => $locked->booking_code],
+                outputSummary: ['checked_in_at' => $locked->checked_in_at?->toIso8601String()],
+                status: 'success',
+                executionMs: 12,
+            );
+
+            return $locked->fresh(['table']);
+        });
+    }
+
     private function acquireLockedAvailableTable(
         Carbon $startTime,
         Carbon $endTime,
@@ -473,6 +497,7 @@ class ReservationBookingService
 
         $reservation = Reservation::create([
             'booking_code' => $bookingCode,
+            'user_id' => $data['user_id'] ?? null,
             'customer_name' => $data['customer_name'],
             'contact' => $data['contact'],
             'table_id' => $table->id,
@@ -483,6 +508,8 @@ class ReservationBookingService
             'tier' => $routing['tier'],
             'is_vip' => (bool) ($data['is_vip'] ?? false),
             'notes' => $data['notes'] ?? $routing['rule_label'],
+            'preselected_menus' => $data['preselected_menus'] ?? null,
+            'confirmation_channel' => $data['confirmation_channel'] ?? 'web',
         ]);
 
         $proposalStatus = $routing['status'] === 'confirmed'
@@ -501,7 +528,7 @@ class ReservationBookingService
             'tier' => $routing['tier'],
             'status' => $proposalStatus,
             'title' => "{$titlePrefix} {$bookingCode} ({$reservation->party_size} Orang)",
-            'summary' => $routing['rule_label']." — Meja {$table->code} ({$table->name}) pada ".$reservation->start_time->format('d M Y H:i').' WIB.',
+            'summary' => $routing['rule_label'].": Meja {$table->code} ({$table->name}) pada ".$reservation->start_time->format('d M Y H:i').' WIB.',
             'payload' => [
                 'booking_code' => $bookingCode,
                 'table_code' => $table->code,

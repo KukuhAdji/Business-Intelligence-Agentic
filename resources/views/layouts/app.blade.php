@@ -4,32 +4,31 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Dasbor BI') — {{ config('app.name', 'BRISE-Agent BI') }}</title>
+    <title>@yield('title', 'Ruang Kerja') : {{ config('app.name', 'BRISE-Agent BI') }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @stack('styles')
 </head>
-<body class="h-full font-sans text-ink bg-parchment antialiased selection:bg-burgundy/15 selection:text-ink" x-data="{ sidebarOpen: false }">
+<body class="h-full font-sans text-ink bg-parchment antialiased selection:bg-burgundy/15 selection:text-ink overflow-x-clip"
+      x-data="{ sidebarOpen: false, notifOpen: false }"
+      @keydown.escape.window="if (sidebarOpen) { sidebarOpen = false; $refs.sidebarTrigger?.focus(); } if (notifOpen) { notifOpen = false; }">
 <div class="min-h-full flex">
     {{-- Mobile Sidebar Backdrop --}}
-    <div
-        x-show="sidebarOpen"
-        x-cloak
-        x-transition.opacity
-        @click="sidebarOpen = false"
-        class="fixed inset-0 z-40 bg-[#1B130F]/60 backdrop-blur-xs lg:hidden"
-    ></div>
+    <div x-show="sidebarOpen"
+         x-cloak
+         x-transition.opacity
+         @click="sidebarOpen = false"
+         class="fixed inset-0 z-40 bg-[#1B130F]/65 backdrop-blur-xs lg:hidden"></div>
 
-    {{-- Sidebar --}}
-    <aside
-        :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
-        class="fixed inset-y-0 left-0 z-50 w-68 bg-[#241A15] text-[#F6F1E7]/90 border-r border-[#F6F1E7]/10 flex flex-col transition-transform duration-200 ease-in-out lg:sticky lg:top-0 lg:h-screen lg:shrink-0"
-    >
+    {{-- Sidebar (#241A15, 272px desktop) --}}
+    <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
+           aria-label="Navigasi ruang kerja"
+           class="fixed inset-y-0 left-0 z-50 w-[272px] bg-[#241A15] text-[#F6F1E7]/90 border-r border-[#F6F1E7]/10 flex flex-col transition-transform duration-200 ease-in-out lg:sticky lg:top-0 lg:h-screen lg:shrink-0">
         {{-- Brand --}}
         <div class="h-16 px-5 flex items-center justify-between border-b border-[#F6F1E7]/10">
-            <a href="{{ route('dashboard') }}" class="flex items-center gap-2.5 group">
+            <a href="{{ route(auth()->user()->homeRouteName()) }}" class="flex items-center gap-2.5">
                 <div>
                     <p class="font-sans text-xl font-extrabold tracking-tight text-[#F6F1E7] leading-none">
                         BRISE<span class="text-khaki">.</span>
@@ -39,281 +38,261 @@
                     </p>
                 </div>
             </a>
-            <button
-                type="button"
-                @click="sidebarOpen = false"
-                class="lg:hidden p-1.5 rounded-lg text-[#F6F1E7]/70 hover:text-[#F6F1E7] hover:bg-[#F6F1E7]/10"
-                aria-label="Tutup menu"
-            >
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <button type="button"
+                    @click="sidebarOpen = false; $refs.sidebarTrigger?.focus();"
+                    class="lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-[#F6F1E7]/80 hover:text-[#F6F1E7] hover:bg-[#F6F1E7]/10"
+                    aria-label="Tutup navigasi samping">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
                 </svg>
             </button>
         </div>
 
-        {{-- Navigation --}}
+        {{-- Role-Specific Navigation --}}
         <nav class="flex-1 overflow-y-auto no-scrollbar px-3 py-4 space-y-6 text-sm">
-            <div>
-                <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/70">
-                    Intelijen &amp; Peramalan
-                </p>
-                <div class="space-y-1">
-                    <a href="{{ route('dashboard') }}"
-                       class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition {{ request()->routeIs('dashboard') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
-                        </svg>
-                        <span>Dasbor BI</span>
-                    </a>
-
-                    <a href="{{ route('forecasts.index') }}"
-                       class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition {{ request()->routeIs('forecasts.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/>
-                        </svg>
-                        <span>Peramalan Stok &amp; Omzet</span>
-                    </a>
+            @if (auth()->user()->isOwner())
+                <div>
+                    <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/75">
+                        Monitoring Eksekutif
+                    </p>
+                    <div class="space-y-1">
+                        <a href="{{ route('owner.dashboard') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.dashboard') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Executive Monitor</span>
+                        </a>
+                        <a href="{{ route('owner.command-center.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.command-center.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>AI Command Center</span>
+                        </a>
+                    </div>
                 </div>
-            </div>
 
-            <div>
-                <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/70">
-                    Master Data &amp; Operasional
-                </p>
-                <div class="space-y-1">
-                    <a href="{{ route('master.menus.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('master.menus.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
-                        </svg>
-                        <span>Menu &amp; Resep BOM</span>
-                    </a>
-
-                    <a href="{{ route('master.ingredients.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('master.ingredients.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
-                        </svg>
-                        <span>Bahan Baku &amp; Mutasi Stok</span>
-                    </a>
-
-                    <a href="{{ route('master.suppliers.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('master.suppliers.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-                        </svg>
-                        <span>Pemasok</span>
-                    </a>
-
-                    <a href="{{ route('master.sales.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('master.sales.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z"/>
-                        </svg>
-                        <span>Penjualan Harian</span>
-                    </a>
-
-                    <a href="{{ route('master.business-rules.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('master.business-rules.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
-                        </svg>
-                        <span>Aturan Bisnis (Guardrail)</span>
-                    </a>
+                <div>
+                    <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/75">
+                        Notifikasi &amp; Keputusan
+                    </p>
+                    <div class="space-y-1">
+                        <a href="{{ route('owner.stock-alerts.index') }}"
+                           class="flex items-center justify-between gap-2 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.stock-alerts.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Peringatan Stok &amp; Mitra</span>
+                            <span class="inline-flex items-center justify-center min-w-6 px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold tabular-nums {{ ($activeStockAlertCount ?? 0) > 0 ? 'bg-khaki text-[#241A15]' : 'bg-[#F6F1E7]/10 text-[#F6F1E7]/70' }}">
+                                {{ $activeStockAlertCount ?? 0 }}
+                            </span>
+                        </a>
+                        <a href="{{ route('owner.decisions.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.decisions.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Keputusan &amp; Guardrail</span>
+                        </a>
+                        <a href="{{ route('owner.audit-log.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.audit-log.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Audit Log Permanen</span>
+                        </a>
+                    </div>
                 </div>
-            </div>
-
-            <div>
-                <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/70">
-                    Antrean Agen &amp; Audit
-                </p>
-                <div class="space-y-1">
-                    <a href="{{ route('approvals.index') }}"
-                       class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition {{ request()->routeIs('approvals.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <span class="flex items-center gap-3">
-                            <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                            </svg>
-                            <span>Pusat Persetujuan</span>
-                        </span>
-                        <span class="inline-flex items-center justify-center min-w-6 px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold tabular-nums {{ ($pendingProposalsCount ?? 0) > 0 ? 'bg-amber-400 text-[#241A15]' : 'bg-[#F6F1E7]/10 text-[#F6F1E7]/70' }}">
-                            {{ $pendingProposalsCount ?? 0 }}
-                        </span>
-                    </a>
-
-                    <a href="{{ route('partnerships.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('partnerships.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
-                        </svg>
-                        <span>Triase Kemitraan</span>
-                    </a>
-
-                    <a href="{{ route('reservations.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('reservations.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-                        </svg>
-                        <span>Reservasi &amp; Okupansi</span>
-                    </a>
-
-                    <a href="{{ route('audit-logs.index') }}"
-                       class="flex items-center gap-3 px-3 py-2 rounded-xl transition {{ request()->routeIs('audit-logs.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25 shadow-xs' : 'text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
-                        <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                        </svg>
-                        <span>Audit Log Permanen</span>
-                    </a>
-
-                    <a href="{{ route('portal.index') }}" target="_blank"
-                       class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[#F6F1E7]/70 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7] transition">
-                        <span class="flex items-center gap-3">
-                            <svg class="w-4.5 h-4.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
-                            </svg>
-                            <span>Portal Publik</span>
-                        </span>
-                        <span class="font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#F6F1E7]/10 text-[#C9B294]">Tamu</span>
-                    </a>
+            @else
+                <div>
+                    <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/75">
+                        Input &amp; Analitik N-HiTS
+                    </p>
+                    <div class="space-y-1">
+                        <a href="{{ route('manager.dashboard') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.dashboard') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Ringkasan Operasional</span>
+                        </a>
+                        <a href="{{ route('manager.sales.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.sales.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Penjualan &amp; Impor CSV</span>
+                        </a>
+                        <a href="{{ route('manager.forecasts.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.forecasts.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Prediksi N-HiTS (30 Hari)</span>
+                        </a>
+                    </div>
                 </div>
+
+                <div>
+                    <p class="px-3 mb-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#C9B294]/75">
+                        Master &amp; Mitra Stok
+                    </p>
+                    <div class="space-y-1">
+                        <a href="{{ route('manager.inventory.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.inventory.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Menu, BOM &amp; Stok Fisik</span>
+                        </a>
+                        <a href="{{ route('manager.suppliers.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.suppliers.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Mitra Stok &amp; Log AI</span>
+                        </a>
+                        <a href="{{ route('manager.spaces.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.spaces.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Operasional Ruang</span>
+                        </a>
+                    </div>
+                </div>
+            @endif
+
+            <div class="pt-2 border-t border-[#F6F1E7]/10">
+                <a href="{{ route('home') }}"
+                   class="flex items-center justify-between gap-2 min-h-11 px-3 rounded-xl text-[#F6F1E7]/75 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7] transition">
+                    <span>Halaman Pelanggan</span>
+                    <span class="font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#F6F1E7]/10 text-[#C9B294]">Publik</span>
+                </a>
             </div>
         </nav>
 
-        {{-- User Footer --}}
-        @auth
-            <div class="p-4 border-t border-[#F6F1E7]/10 bg-[#1B130F]">
-                <div class="flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <p class="text-xs font-semibold text-[#F6F1E7] truncate">{{ auth()->user()->name }}</p>
-                        <p class="text-[11px] text-[#C9B294]/80">
-                            {{ auth()->user()->isOwner() ? 'Owner (Otoritas Tingkat 3)' : 'Store Manager (Tingkat 2)' }}
-                        </p>
-                    </div>
-                    <form method="POST" action="{{ route('logout') }}">
-                        @csrf
-                        <button type="submit"
-                                class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#F6F1E7]/75 hover:text-[#F6F1E7] hover:bg-[#F6F1E7]/10 transition cursor-pointer"
-                                title="Keluar">
-                            Keluar
-                        </button>
-                    </form>
+        {{-- Verified User Footer --}}
+        <div class="p-4 border-t border-[#F6F1E7]/10 bg-[#1B130F]">
+            <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="text-xs font-semibold text-[#F6F1E7] truncate">{{ auth()->user()->name }}</p>
+                    <p class="font-mono text-[10px] uppercase tracking-wider text-[#C9B294] mt-0.5">
+                        {{ auth()->user()->roleLabel() }}
+                    </p>
                 </div>
+                <form method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button type="submit"
+                            class="min-h-11 px-3 rounded-xl text-xs font-medium text-[#F6F1E7]/85 hover:text-[#F6F1E7] hover:bg-[#F6F1E7]/10 transition">
+                        Keluar
+                    </button>
+                </form>
             </div>
-        @endauth
+        </div>
     </aside>
 
-    {{-- Main Content Column --}}
+    {{-- Main Workspace Column --}}
     <div class="flex-1 flex flex-col min-w-0 bg-brise-canvas-soft">
-        {{-- Topbar --}}
         <header class="sticky top-0 z-30 h-16 bg-[#F6F1E7]/90 backdrop-blur-md border-b border-[#241A15]/10 px-4 sm:px-6 flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
-                <button
-                    type="button"
-                    @click="sidebarOpen = true"
-                    class="lg:hidden p-2 rounded-lg text-ink/70 hover:bg-[#241A15]/5"
-                    aria-label="Buka menu"
-                >
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <button type="button"
+                        x-ref="sidebarTrigger"
+                        @click="sidebarOpen = true"
+                        :aria-expanded="sidebarOpen"
+                        aria-label="Buka menu navigasi samping"
+                        class="lg:hidden min-h-11 min-w-11 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#241A15]/15 bg-ivory text-ink text-xs font-medium hover:bg-sand">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
                     </svg>
+                    <span>Menu</span>
                 </button>
                 <h1 class="font-serif text-xl sm:text-2xl font-semibold tracking-tight text-ink truncate">
-                    @yield('header', 'Dasbor BI')
+                    @yield('header', 'Ruang Kerja BRISE')
                 </h1>
             </div>
 
             <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-                {{-- Pending Approval Badge --}}
-                <a href="{{ route('approvals.index') }}"
-                   class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition {{ ($pendingProposalsCount ?? 0) > 0 ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100' : 'bg-ivory text-muted-mono border-[#241A15]/12 hover:bg-sand/50' }}"
-                   title="Buka Pusat Persetujuan HITL">
-                    <span class="w-1.5 h-1.5 rounded-full {{ ($pendingProposalsCount ?? 0) > 0 ? 'bg-amber-500 animate-pulse' : 'bg-stone-400' }}"></span>
-                    <span>Antrean Approval:</span>
-                    <span class="font-mono font-bold tabular-nums">{{ $pendingProposalsCount ?? 0 }}</span>
-                </a>
+                {{-- Notification Bell Dropdown --}}
+                <div class="relative">
+                    <button type="button"
+                            @click="notifOpen = !notifOpen"
+                            :aria-expanded="notifOpen"
+                            aria-label="Buka daftar notifikasi"
+                            class="relative min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-[#241A15]/15 bg-ivory hover:bg-sand text-ink transition-colors">
+                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+                        </svg>
+                        @if(($unreadNotificationCount ?? 0) > 0)
+                            <span class="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-burgundy text-[#FAF7F1] font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                                {{ $unreadNotificationCount }}
+                            </span>
+                        @endif
+                    </button>
 
-                {{-- AI Status Indicator --}}
+                    <div x-show="notifOpen"
+                         x-cloak
+                         @click.outside="notifOpen = false"
+                         class="absolute right-0 mt-2 w-80 sm:w-96 bg-ivory rounded-2xl border border-[#241A15]/15 shadow-xl overflow-hidden z-50">
+                        <div class="px-4 py-3 border-b border-[#241A15]/10 bg-[#FAF7F1] flex items-center justify-between gap-2">
+                            <p class="font-mono text-[10px] uppercase tracking-wider font-semibold text-ink">
+                                Notifikasi ({{ $unreadNotificationCount ?? 0 }} belum dibaca)
+                            </p>
+                            @if(($unreadNotificationCount ?? 0) > 0)
+                                <form method="POST" action="{{ route('notifications.read-all') }}">
+                                    @csrf
+                                    <button type="submit" class="text-[11px] font-semibold text-burgundy hover:underline">
+                                        Tandai semua dibaca
+                                    </button>
+                                </form>
+                            @endif
+                        </div>
+
+                        <div class="max-h-80 overflow-y-auto divide-y divide-[#241A15]/8">
+                            @forelse(($unreadNotifications ?? collect()) as $notif)
+                                <form method="POST" action="{{ route('notifications.read', $notif) }}">
+                                    @csrf
+                                    <button type="submit"
+                                            class="w-full text-left px-4 py-3 hover:bg-sand/50 transition-colors {{ $notif->read_at === null ? 'bg-[#FAF7F1]' : 'bg-ivory' }}">
+                                        <div class="flex items-start justify-between gap-2">
+                                            <p class="text-xs font-semibold text-ink leading-snug">{{ $notif->title }}</p>
+                                            @if($notif->read_at === null)
+                                                <span class="w-2 h-2 rounded-full bg-burgundy shrink-0 mt-1" aria-label="Belum dibaca"></span>
+                                            @endif
+                                        </div>
+                                        <p class="text-xs text-muted-mono mt-1 line-clamp-2">{{ $notif->body }}</p>
+                                        <p class="font-mono text-[10px] text-muted-mono mt-1">{{ $notif->created_at?->diffForHumans() }}</p>
+                                    </button>
+                                </form>
+                            @empty
+                                <div class="p-6 text-center text-xs text-muted-mono">
+                                    Belum ada notifikasi baru. Peringatan stok N-HiTS dan respons mitra akan muncul di sini.
+                                </div>
+                            @endforelse
+                        </div>
+                    </div>
+                </div>
+
+                {{-- FastAPI Connection Indicator (Production Only: AI Aktif / Gangguan Koneksi AI) --}}
                 @php
-                    $aiStatus = $aiHealth['status'] ?? 'offline';
-                    $aiBadgeClass = match ($aiStatus) {
-                        'online' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
-                        'mock' => 'bg-amber-50 text-amber-800 border-amber-200',
-                        default => 'bg-rose-50 text-rose-700 border-rose-200',
-                    };
-                    $aiDotClass = match ($aiStatus) {
-                        'online' => 'bg-emerald-500',
-                        'mock' => 'bg-amber-500',
-                        default => 'bg-rose-500',
-                    };
-                    $aiLabel = match ($aiStatus) {
-                        'online' => 'AI Online',
-                        'mock' => 'AI Mock',
-                        default => 'AI Offline',
-                    };
+                    $isOnline = ($aiHealth['status'] ?? 'offline') === 'online';
                 @endphp
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border {{ $aiBadgeClass }}"
+                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border {{ $isOnline ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]' : 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]' }}"
                       title="{{ $aiHealth['message'] ?? '' }}">
-                    <span class="w-2 h-2 rounded-full {{ $aiDotClass }}"></span>
-                    <span>{{ $aiLabel }}</span>
+                    <span class="w-2 h-2 rounded-full {{ $isOnline ? 'bg-[#065F46]' : 'bg-[#92400E]' }}"></span>
+                    <span>{{ $isOnline ? 'AI Aktif' : 'Gangguan Koneksi AI' }}</span>
                 </span>
 
-                {{-- Active Role Pill --}}
-                @auth
-                    <span class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold {{ auth()->user()->isOwner() ? 'bg-[#241A15] text-[#F6F1E7]' : 'bg-sand text-ink border border-[#241A15]/15' }}">
-                        <span>{{ auth()->user()->isOwner() ? 'Owner' : 'Store Manager' }}</span>
-                    </span>
-                @endauth
-
-                {{-- Quick Demo Switcher (ONLY when APP_DEMO_MODE=true) --}}
-                @if(($demoMode ?? false) && auth()->check())
-                    <form method="POST" action="{{ route('demo.switch') }}" class="flex items-center">
-                        @csrf
-                        <input type="hidden" name="role" value="{{ auth()->user()->isOwner() ? 'store_manager' : 'owner' }}">
-                        <button type="submit"
-                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-ivory text-ink hover:bg-sand border border-[#241A15]/20 transition cursor-pointer"
-                                title="Ganti peran cepat (Mode Demo)">
-                            <span>Ganti ke {{ auth()->user()->isOwner() ? 'Manager' : 'Owner' }}</span>
-                        </button>
-                    </form>
-                @endif
+                {{-- Verified Role Pill --}}
+                <span class="hidden md:inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold {{ auth()->user()->isOwner() ? 'bg-[#241A15] text-[#F6F1E7]' : 'bg-sand text-ink border border-[#241A15]/15' }}">
+                    {{ auth()->user()->roleLabel() }}
+                </span>
             </div>
         </header>
 
-        {{-- Soft Warning Banner when FastAPI AI is Offline --}}
-        @if(($aiHealth['status'] ?? 'offline') === 'offline')
-            <div class="bg-amber-50/90 border-b border-amber-200 px-4 sm:px-6 py-2.5 text-xs sm:text-sm text-amber-900 flex items-center justify-between gap-3">
-                <div class="flex items-center gap-2">
-                    <svg class="w-4.5 h-4.5 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-                    </svg>
-                    <span>
-                        <strong>Layanan AI sedang tidak terhubung.</strong>
-                        Aplikasi tetap berjalan normal menampilkan data historis dan hasil peramalan terakhir dari database.
-                    </span>
-                </div>
+        {{-- Graceful Degradation Banner when FastAPI is Unreachable --}}
+        @if(($aiHealth['status'] ?? 'offline') !== 'online')
+            <div class="bg-[#FFFBEB] border-b border-[#FDE68A] px-4 sm:px-6 py-2.5 text-xs sm:text-sm text-[#92400E] flex flex-wrap items-center justify-between gap-3">
+                <p>
+                    <strong>Gangguan koneksi ke layanan AI FastAPI.</strong>
+                    Data historis dan hasil peramalan terakhir dari Supabase PostgreSQL tetap tersedia.
+                </p>
+                <button type="button"
+                        onclick="window.location.reload()"
+                        class="min-h-9 px-3 rounded-lg border border-[#92400E]/30 bg-white hover:bg-amber-100 text-xs font-semibold text-[#92400E]">
+                    Coba Hubungkan Ulang
+                </button>
             </div>
         @endif
 
-        {{-- Flash Messages --}}
+        {{-- Flash & Validation Alerts --}}
         @if(session('success') || session('warning') || session('error') || $errors->any())
             <div class="px-4 sm:px-6 pt-4 space-y-2">
                 @if(session('success'))
-                    <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-800 flex items-center justify-between">
-                        <span>{{ session('success') }}</span>
+                    <div class="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-3 text-sm text-[#065F46]">
+                        {{ session('success') }}
                     </div>
                 @endif
                 @if(session('warning'))
-                    <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">
+                    <div class="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-4 py-3 text-sm text-[#92400E]">
                         {{ session('warning') }}
                     </div>
                 @endif
                 @if(session('error'))
-                    <div class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800">
+                    <div class="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-4 py-3 text-sm text-[#9F1239]">
                         {{ session('error') }}
                     </div>
                 @endif
                 @if($errors->any())
-                    <div class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800">
+                    <div class="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-4 py-3 text-sm text-[#9F1239]">
                         <p class="font-semibold mb-1">Periksa kembali input Anda:</p>
                         <ul class="list-disc list-inside space-y-0.5 text-xs">
                             @foreach($errors->all() as $error)
@@ -325,8 +304,7 @@
             </div>
         @endif
 
-        {{-- Main Content --}}
-        <main class="flex-1 p-4 sm:p-6">
+        <main class="flex-1 p-4 sm:p-6 lg:p-8">
             @yield('content')
         </main>
     </div>

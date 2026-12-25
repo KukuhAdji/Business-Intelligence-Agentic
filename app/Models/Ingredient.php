@@ -18,6 +18,7 @@ class Ingredient extends Model
         'shelf_life_days',
         'category',
         'preferred_supplier_id',
+        'fallback_supplier_id',
         'is_active',
     ];
 
@@ -37,6 +38,11 @@ class Ingredient extends Model
         return $this->belongsTo(Supplier::class, 'preferred_supplier_id');
     }
 
+    public function fallbackSupplier(): BelongsTo
+    {
+        return $this->belongsTo(Supplier::class, 'fallback_supplier_id');
+    }
+
     public function recipeBoms(): HasMany
     {
         return $this->hasMany(RecipeBom::class);
@@ -45,5 +51,10 @@ class Ingredient extends Model
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class);
+    }
+
+    public function stockAlerts(): HasMany
+    {
+        return $this->hasMany(StockAlert::class);
     }
 }

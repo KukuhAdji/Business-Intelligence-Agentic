@@ -10,13 +10,13 @@ class BusinessRulePolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->isOwner() || $user->isStoreManager();
+        return $user->isOwner() || $user->isManager();
     }
 
     public function update(User $user, BusinessRule $rule): Response
     {
         return $user->isOwner()
             ? Response::allow()
-            : Response::deny('Hanya Owner yang dapat mengubah aturan bisnis dan guardrail otonomi.');
+            : Response::deny('Hanya Pemilik yang dapat mengubah kebijakan guardrail bisnis.');
     }
 }

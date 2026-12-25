@@ -10,18 +10,14 @@ class AgentActionProposalPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->isOwner() || $user->isStoreManager();
+        return $user->isOwner() || $user->isManager();
     }
 
     public function view(User $user, AgentActionProposal $proposal): bool
     {
-        return $user->isOwner() || $user->isStoreManager();
+        return $user->isOwner() || $user->isManager();
     }
 
-    /**
-     * Hard-gate Tingkat 3: hanya Owner yang boleh menyetujui, mengubah, atau menolak
-     * proposal Tingkat 3 (termasuk PO, keputusan final kemitraan, atau eskalasi Reliability Gate).
-     */
     public function decide(User $user, AgentActionProposal $proposal): Response
     {
         $requiresOwner = $proposal->tier >= 3
@@ -31,12 +27,12 @@ class AgentActionProposalPolicy
         if ($requiresOwner) {
             return $user->isOwner()
                 ? Response::allow()
-                : Response::deny('Aksi Tingkat 3 (PO / Keputusan Final Kemitraan / Eskalasi Reliability Gate) hanya dapat diputuskan oleh Owner.');
+                : Response::deny('Aksi Tingkat 3 (PO, Keputusan Final Kerja Sama, atau Eskalasi Reliability Gate) hanya dapat diputuskan oleh Pemilik.');
         }
 
-        return ($user->isOwner() || $user->isStoreManager())
+        return ($user->isOwner() || $user->isManager())
             ? Response::allow()
-            : Response::deny('Anda tidak memiliki izin untuk memproses proposal ini.');
+            : Response::deny('Anda tidak memiliki izin untuk memproses usulan ini.');
     }
 
     public function approve(User $user, AgentActionProposal $proposal): Response
