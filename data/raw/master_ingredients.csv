@@ -1,0 +1,17 @@
+sku,name,unit,current_stock,reorder_point,unit_cost_idr,shelf_life_days,category,supplier_code
+ING-ARB-01,Biji Kopi Arabika Ijen,gram,14500.0,6000.0,240,180.0,non_perishable,SUP-01
+ING-RBS-02,Biji Kopi Robusta Jember,gram,9200.0,4000.0,150,180.0,non_perishable,SUP-01
+ING-MLK-03,Susu Segar Pasteurisasi,ml,11500.0,15000.0,22,5.0,perishable,SUP-02
+ING-OAT-04,Susu Oat Barista,ml,8400.0,5000.0,42,30.0,perishable,SUP-02
+ING-ARN-05,Gula Aren Cair,ml,7500.0,3000.0,35,90.0,non_perishable,SUP-03
+ING-HZL-06,Sirup Hazelnut,ml,4200.0,2000.0,110,180.0,non_perishable,SUP-03
+ING-VNL-07,Sirup Vanila Racikan,ml,1800.0,2200.0,85,14.0,perishable,SUP-03
+ING-MTC-08,Bubuk Matcha Uji,gram,1600.0,700.0,420,120.0,non_perishable,SUP-03
+ING-CHC-09,Bubuk Cokelat Premium,gram,3200.0,1200.0,180,150.0,non_perishable,SUP-03
+ING-MNG-10,Puree Mangga Segar,ml,2800.0,2500.0,48,4.0,perishable,SUP-02
+ING-LMN-11,Lemon Segar,gram,3500.0,1500.0,30,7.0,perishable,SUP-02
+ING-MNT-12,Daun Mint Segar,gram,450.0,300.0,60,4.0,perishable,SUP-02
+ING-CRS-13,Butter Croissant Frozen,pcs,38.0,25.0,8500,14.0,perishable,SUP-03
+ING-BRW-14,Brownies Panggang,pcs,24.0,15.0,7200,5.0,perishable,SUP-03
+ING-CUP-15,Cup Plastik 16oz + Lid,pcs,650.0,400.0,950,,non_perishable,SUP-04
+ING-ICE-16,Es Batu Kristal,gram,25000.0,15000.0,3,2.0,perishable,SUP-02

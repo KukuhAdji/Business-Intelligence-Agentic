@@ -1,0 +1,61 @@
+{
+  "generated_at": "2026-12-26T01:05:06",
+  "best_revenue_recipe": "NHITS_RAdam_Cosine",
+  "best_optimizer_recipe": "radam_cosine",
+  "ensemble_seeds": [
+    42,
+    101,
+    2026
+  ],
+  "revenue_wape_14d_pct": 13.37,
+  "revenue_mae_14d_idr": 605818.58,
+  "staples_avg_wape_14d_pct": 14.93,
+  "low_confidence_skus": [
+    "ING-BRW-14",
+    "ING-OAT-04",
+    "ING-HZL-06",
+    "ING-VNL-07",
+    "ING-CHC-09",
+    "ING-MNG-10",
+    "ING-LMN-11",
+    "ING-MNT-12"
+  ],
+  "anomaly_days_detected_56d": 18,
+  "benchmark_wape_table": {
+    "SMA-7": {
+      "ING-ARB-01": 18.37,
+      "ING-CUP-15": 20.81,
+      "ING-MLK-03": 20.3,
+      "ING-VNL-07": 58.57,
+      "REV_TOTAL": 20.52
+    },
+    "SeasonalNaive-7": {
+      "ING-ARB-01": 16.89,
+      "ING-CUP-15": 18.48,
+      "ING-MLK-03": 14.99,
+      "ING-VNL-07": 70.72,
+      "REV_TOTAL": 15.4
+    },
+    "AutoARIMA": {
+      "ING-ARB-01": 12.97,
+      "ING-CUP-15": 14.24,
+      "ING-MLK-03": 12.82,
+      "ING-VNL-07": 52.6,
+      "REV_TOTAL": 12.74
+    },
+    "N-HiTS Tuned": {
+      "ING-ARB-01": 14.05,
+      "ING-CUP-15": 14.16,
+      "ING-MLK-03": 13.04,
+      "ING-VNL-07": 56.03,
+      "REV_TOTAL": 13.37
+    },
+    "Gain vs AutoARIMA (%)": {
+      "ING-ARB-01": -8.3,
+      "ING-CUP-15": 0.6,
+      "ING-MLK-03": -1.7,
+      "ING-VNL-07": -6.5,
+      "REV_TOTAL": -4.9
+    }
+  }
+}

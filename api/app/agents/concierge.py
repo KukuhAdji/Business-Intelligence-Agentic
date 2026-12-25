@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import re
+import time
+from datetime import date, datetime
+from typing import Any
+
+import psycopg
+
+from app.db import record_audit_log
+from app.llm import llm_client
+
+
+def recommend_menu_by_preference(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    session_id: str,
+    prompt: str,
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Least-privilege Customer Concierge menu recommender reading only available menus with in-stock BOM."""
+    started = time.perf_counter()
+    lower = prompt.lower()
+
+    max_budget = context.get("max_budget_idr")
+    if max_budget is None:
+        m = re.search(r"(\d{2,3})\s*(?:rb|ribu|k)\b", lower)
+        if m:
+            max_budget = int(m.group(1)) * 1000
+        else:
+            m2 = re.search(r"rp\.?\s*(\d{2,3})[.,](\d{3})", lower)
+            if m2:
+                max_budget = int(m2.group(1) + m2.group(2))
+
+    wants_non_coffee = bool(re.search(r"non[- ]?kopi|tanpa kopi|bukan kopi|\bteh\b|\btea\b|\bjus\b|matcha|cokelat|chocolate|taro", lower))
+    wants_coffee = (not wants_non_coffee) and bool(re.search(r"\bkopi\b|coffee|espresso|latte|americano|cappuccino|aren|butterscotch", lower))
+    wants_dairy_free = bool(re.search(r"oat|alergi susu|tanpa susu sapi|dairy[- ]?free|ramah lambung|lactose", lower))
+    wants_fresh = bool(re.search(r"segar|dingin|panas|buah|citrus|siang|refresh|lychee|lemon|strawberry|mango", lower))
+    wants_creamy = bool(re.search(r"creamy|lembut|manis|latte|milk|susu|vanilla|butterscotch|caramel", lower))
+    wants_bold = bool(re.search(r"pahit|bold|kuat|begadang|nugas|skripsi|fokus|espresso|americano", lower))
+    wants_snack = bool(re.search(r"camilan|snack|pastry|croissant|donat|donut|cake|makan|lapar|pendamping|pairing", lower))
+    wants_savory = bool(re.search(r"gurih|asin|pedas|wings|fries|saltbread|nugget|cireng|tahu", lower))
+
+    tool_steps = [
+        "Mengekstrak preferensi rasa, batasan diet, dan batas anggaran pelanggan",
+        "Memeriksa katalog menu aktif dan stok bahan baku pembentuk (recipe_bom > 0)",
+    ]
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT m.id, m.sku, m.name, m.category, m.display_category, m.price_idr,
+                   m.description, m.taste_tags, m.dietary_tags, m.image_path, m.is_featured,
+                   COALESCE(BOOL_AND(i.current_stock >= rb.quantity_required), TRUE) AS bom_in_stock
+            FROM menu_items m
+            LEFT JOIN recipe_bom rb ON rb.menu_item_id = m.id
+            LEFT JOIN ingredients i ON i.id = rb.ingredient_id
+            WHERE m.is_available = TRUE
+            GROUP BY m.id
+            """
+        )
+        rows = [r for r in cur.fetchall() if r["bom_in_stock"]]
+
+    scored: list[dict[str, Any]] = []
+    for r in rows:
+        score = 50
+        reasons: list[str] = []
+        taste = [str(t).lower() for t in (r.get("taste_tags") or [])]
+        diet = [str(t).lower() for t in (r.get("dietary_tags") or [])]
+        price = int(r["price_idr"])
+        cat = str(r["category"])
+        name_desc = f"{r.get('name', '')} {r.get('display_category', '')} {r.get('description', '')}".lower()
+
+        if wants_coffee:
+            if cat == "coffee" or bool(re.search(r"\b(kopi|coffee|latte|americano|espresso|cappuccino)\b", name_desc)):
+                score += 32
+                reasons.append("Menu kopi racikan BRISE")
+            elif not wants_snack:
+                score -= 28
+
+        if wants_non_coffee:
+            if cat == "non_coffee" or "non_coffee" in diet:
+                score += 28
+                reasons.append("Pilihan non-kopi")
+            elif cat == "coffee":
+                score -= 32
+
+        if wants_dairy_free:
+            if "oat_milk" in diet or "dairy_free" in diet or "stomach_friendly" in diet or bool(re.search(r"\boat\b", name_desc)):
+                score += 30
+                reasons.append("Ramah lambung / bebas susu sapi")
+            elif "dairy" in diet and not re.search(r"\boat\b", name_desc):
+                score -= 22
+
+        if wants_fresh and (any(t in taste for t in ("refreshing", "fresh", "fruity", "citrus", "segar")) or bool(re.search(r"\b(tea|lychee|lemon|squash|mojito|peach|berry|mango)\b", name_desc))):
+            score += 22
+            reasons.append("Rasa segar menyegarkan")
+
+        if wants_creamy and (any(t in taste for t in ("creamy", "smooth", "sweet", "manis", "lembut")) or bool(re.search(r"\b(latte|milk|susu|creamy|vanilla|butterscotch|matcha|taro|chocolate)\b", name_desc))):
+            score += 22
+            reasons.append("Tekstur creamy lembut")
+
+        if wants_bold and (any(t in taste for t in ("bold", "bitter", "balanced", "pahit")) or any(k in name_desc for k in ("americano", "espresso", "long black", "arabika", "robust"))):
+            score += 20
+            reasons.append("Karakter kopi kuat untuk fokus")
+
+        if wants_savory and (any(t in taste for t in ("savory", "spicy", "crispy", "cheesy", "gurih")) or any(k in name_desc for k in ("fries", "wings", "cireng", "nugget", "salt", "platter", "tahu"))):
+            score += 24
+            reasons.append("Camilan gurih renyah")
+
+        if wants_snack and cat in ("pastry", "food"):
+            score += 20
+            reasons.append("Pas sebagai pendamping")
+
+        if max_budget is not None:
+            if price <= int(max_budget):
+                score += 10
+                reasons.append(f"Sesuai anggaran <= Rp {int(max_budget):,}".replace(",", "."))
+            else:
+                score -= 38
+
+        if r.get("is_featured"):
+            score += 6
+
+        scored.append(
+            {
+                "id": int(r["id"]),
+                "sku": str(r["sku"]),
+                "name": str(r["name"]),
+                "category": str(r.get("display_category") or cat),
+                "price_idr": price,
+                "description": str(r.get("description") or ""),
+                "match_score": min(99, max(35, score)),
+                "match_reason": " · ".join(dict.fromkeys(reasons)) if reasons else "Stok bahan aktif dan favorit di BRISE Jember",
+                "taste_tags": r.get("taste_tags") or [],
+                "dietary_tags": r.get("dietary_tags") or [],
+                "image_path": r.get("image_path"),
+                "menu_category": cat,
+            }
+        )
+
+    scored.sort(key=lambda x: (-x["match_score"], -x["price_idr"] if max_budget is not None else x["price_idr"]))
+
+    # Ensure drink + pairing diversity when customer mentions snack or general preference.
+    drinks = [s for s in scored if s["menu_category"] in ("coffee", "non_coffee")]
+    foods = [s for s in scored if s["menu_category"] in ("pastry", "food")]
+
+    selected: list[dict[str, Any]] = []
+    if wants_snack and drinks and foods:
+        selected.extend(drinks[:2])
+        selected.extend(foods[:2])
+    else:
+        selected.extend(scored[:4])
+
+    for s in selected:
+        s.pop("menu_category", None)
+
+    extracted = {
+        k: v
+        for k, v in {
+            "max_budget_idr": max_budget,
+            "non_coffee": wants_non_coffee or None,
+            "dairy_free_or_gentle": wants_dairy_free or None,
+            "fresh": wants_fresh or None,
+            "creamy": wants_creamy or None,
+            "bold_coffee": wants_bold or None,
+            "with_snack": wants_snack or None,
+            "savory": wants_savory or None,
+        }.items()
+        if v is not None
+    }
+
+    menu_summary_text = "\n".join(
+        f"- {m['name']} (Rp {m['price_idr']:,}): {m['match_reason']}".replace(",", ".")
+        for m in selected
+    )
+
+    llm_reply = llm_client.generate_text(
+        system_prompt=(
+            "Anda adalah AI Barista Concierge BRISE Coffee & Eatery Jember. "
+            "Jawab singkat, ramah, spesifik dalam Bahasa Indonesia tanpa em dash dan tanpa emoji. "
+            "Hanya rekomendasikan menu yang ada pada daftar stok terverifikasi di bawah."
+        ),
+        user_prompt=f"Permintaan pelanggan: {prompt}\nMenu terverifikasi stok aktif:\n{menu_summary_text}",
+    )
+
+    if not llm_reply:
+        names = ", ".join(m["name"] for m in selected[:3])
+        llm_reply = (
+            f"Berdasarkan referensi Anda, pilihan yang stok bahannya tersedia hari ini adalah {names}. "
+            "Klik 'Sertakan ke Booking' pada kartu menu di sisi kanan jika ingin langsung memesan tempat sekaligus."
+        )
+
+    tool_steps.append(f"Menyusun {len(selected)} kartu kurasi menu dengan kecocokan tertinggi")
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+
+    record_audit_log(
+        conn,
+        tool_name="concierge_menu_recommend",
+        actor_type="agent",
+        actor_id=context.get("user_id"),
+        tier=1,
+        input_summary={"session_id": session_id, "extracted": extracted},
+        output_summary={"recommended_skus": [m["sku"] for m in selected]},
+        status="success",
+        execution_ms=elapsed_ms,
+    )
+
+    return {
+        "session_id": session_id,
+        "reply_text": llm_reply,
+        "extracted_preferences": extracted,
+        "recommendations": selected,
+        "tool_steps": tool_steps,
+    }
+
+
+def handle_booking_chat_turn(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    session_id: str,
+    message: str,
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Assist customer reservation conversation with table capacity awareness."""
+    started = time.perf_counter()
+    party_size = int(context.get("party_size") or 2)
+    is_vip = bool(context.get("is_vip") or False)
+    req_date = context.get("date")
+    req_time = context.get("time")
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT code, name, capacity, area FROM tables WHERE status != 'maintenance' ORDER BY capacity")
+        tables = cur.fetchall()
+
+    table_list = ", ".join(f"{t['code']} {t['name']} ({t['capacity']} org)" for t in tables)
+    reply_text = llm_client.generate_text(
+        system_prompt=(
+            "Anda adalah Asisten Booking Ruangan BRISE Coffee & Eatery Jember. "
+            "Bantu tamu memilih area (Indoor AC, Outdoor Teras, Meeting Corner 10 pax, Meeting Corner VIP 16 pax) "
+            "dalam Bahasa Indonesia lugas tanpa emoji dan tanpa em dash."
+        ),
+        user_prompt=f"Pesan tamu: {message}\nParameter: {party_size} orang, VIP={is_vip}, tgl={req_date}, jam={req_time}\nRuang tersedia: {table_list}",
+    )
+
+    if not reply_text:
+        if is_vip or party_size > 15:
+            reply_text = (
+                f"Untuk rombongan {party_size} orang"
+                + (" (VIP)" if is_vip else "")
+                + ", permintaan Anda akan kami teruskan ke Manager operasional untuk pengaturan ruang khusus di Meeting Corner VIP."
+            )
+        else:
+            reply_text = (
+                f"Kami memiliki area Indoor, Outdoor, dan Meeting Corner yang cocok untuk {party_size} orang. "
+                "Lengkapi nama dan nomor WhatsApp di panel kanan untuk mengunci jadwal Anda."
+            )
+
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    record_audit_log(
+        conn,
+        tool_name="concierge_booking_chat",
+        actor_type="agent",
+        actor_id=None,
+        tier=1,
+        input_summary={"session_id": session_id, "party_size": party_size, "is_vip": is_vip},
+        output_summary={"intent": "booking_guidance"},
+        status="success",
+        execution_ms=elapsed_ms,
+    )
+
+    return {
+        "session_id": session_id,
+        "reply_text": reply_text,
+        "intent": "booking_guidance",
+        "extracted_slots": {
+            "party_size": party_size,
+            "is_vip": is_vip,
+            "date": req_date,
+            "time": req_time,
+        },
+    }
+
+
+def handle_partnership_chat_turn(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    session_id: str,
+    message: str,
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Answer prospective partner questions using N-HiTS crowd forecast and room capacities."""
+    started = time.perf_counter()
+    req_date_str = context.get("requested_date")
+    guests = context.get("guests_estimate")
+
+    crowd_note = "Hari kerja (Senin-Kamis) cenderung lebih lega dibandingkan akhir pekan (Jumat malam-Minggu)."
+    if req_date_str:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT q50 FROM forecast_results
+                WHERE target_type = 'revenue' AND forecast_date = %s
+                ORDER BY id DESC LIMIT 1
+                """,
+                (req_date_str,),
+            )
+            fc = cur.fetchone()
+            if fc:
+                q50 = float(fc["q50"])
+                crowd_note = (
+                    f"Berdasarkan proyeksi N-HiTS tanggal {req_date_str}, estimasi omset gerai sekitar "
+                    f"Rp {int(round(q50)):,}".replace(",", ".")
+                    + (" (kepadatan tinggi, disarankan Meeting Corner VIP atau skema minimum order)." if q50 >= 4_200_000 else " (kepadatan normal, sangat kondusif untuk acara komunitas).")
+                )
+
+    reply = llm_client.generate_text(
+        system_prompt=(
+            "Anda adalah AI Partnership Concierge BRISE Coffee & Eatery Jember. "
+            "Jelaskan kapasitas ruang (Meeting Corner A 10 pax, Meeting Corner VIP 16 pax, Outdoor Patio hingga 30 pax), "
+            "skema minimum order atau paket coffee break, dan panduan unggah PDF proposal di panel kanan. "
+            "Bahasa Indonesia sopan, lugas, tanpa emoji, tanpa em dash."
+        ),
+        user_prompt=f"Pertanyaan calon mitra: {message}\nInfo proyeksi tanggal: {crowd_note}\nEstimasi peserta: {guests}",
+    )
+
+    if not reply:
+        reply = (
+            f"Terima kasih telah menghubungi BRISE Coffee & Eatery Jember. {crowd_note} "
+            "Untuk acara komunitas atau workshop, tersedia Meeting Corner A (10 org), Meeting Corner VIP (16 org), dan Outdoor Patio (hingga 30 org) dengan skema paket konsumsi atau bagi hasil. "
+            "Silakan isi ringkasan acara dan unggah PDF proposal di panel kanan agar sistem menerbitkan nomor tiket evaluasi untuk Pemilik."
+        )
+
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    record_audit_log(
+        conn,
+        tool_name="concierge_partnership_chat",
+        actor_type="agent",
+        actor_id=None,
+        tier=1,
+        input_summary={"session_id": session_id, "requested_date": req_date_str},
+        output_summary={"answered": True},
+        status="success",
+        execution_ms=elapsed_ms,
+    )
+
+    return {
+        "session_id": session_id,
+        "reply_text": reply,
+        "extracted_params": {
+            "requested_date": req_date_str,
+            "guests_estimate": guests,
+            "crowd_note": crowd_note,
+        },
+    }
+
+
+def evaluate_partnership_proposal(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    inquiry_id: int,
+    inquiry: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute partnership fit_score against N-HiTS crowd forecast and generate initial reply draft."""
+    started = time.perf_counter()
+    guests = int(inquiry.get("guests_estimate") or 15)
+    budget = int(inquiry.get("budget_idr") or 0)
+    req_date_str = inquiry.get("requested_date")
+    event_type = str(inquiry.get("event_type") or "community_event")
+
+    score = 68.0
+    crowd_level = "normal"
+
+    if 8 <= guests <= 35:
+        score += 12.0
+    elif guests > 50:
+        score -= 8.0
+
+    if budget >= 2_500_000:
+        score += 12.0
+    elif budget >= 1_000_000:
+        score += 7.0
+
+    if event_type in ("workshop", "community_screening", "corporate_meeting"):
+        score += 6.0
+
+    if req_date_str:
+        try:
+            d = datetime.strptime(str(req_date_str)[:10], "%Y-%m-%d").date()
+            is_weekend = d.weekday() in (4, 5, 6)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT AVG(q50) AS avg_rev FROM forecast_results WHERE target_type = 'revenue'
+                    """
+                )
+                avg_row = cur.fetchone()
+                avg_rev = float(avg_row["avg_rev"]) if avg_row and avg_row["avg_rev"] else 3_500_000.0
+                cur.execute(
+                    """
+                    SELECT q50 FROM forecast_results
+                    WHERE target_type = 'revenue' AND forecast_date = %s
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (d,),
+                )
+                fc_row = cur.fetchone()
+                if fc_row:
+                    q50 = float(fc_row["q50"])
+                    if q50 > avg_rev * 1.15:
+                        crowd_level = "high"
+                        if budget < 2_000_000:
+                            score -= 10.0
+                    else:
+                        crowd_level = "low_to_normal"
+                        score += 6.0
+                elif not is_weekend:
+                    crowd_level = "weekday_available"
+                    score += 5.0
+        except Exception:
+            pass
+
+    fit_score = round(min(98.0, max(35.0, score)), 2)
+    recommended_area = "MC-02 (Meeting Corner VIP)" if guests <= 18 else "OUT-03 (Outdoor Patio) + MC-02"
+
+    draft_reply = (
+        f"Halo {inquiry.get('organization_name', 'Calon Mitra')}, terima kasih telah mengajukan proposal "
+        f"{inquiry.get('event_title', 'kerja sama')} ke BRISE Coffee & Eatery Jember. "
+        f"Untuk estimasi {guests} peserta, kami merekomendasikan area {recommended_area}. "
+        "Proposal Anda sedang ditinjau oleh Pemilik BRISE beserta kesesuaian jadwal operasional gerai."
+    )
+
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    record_audit_log(
+        conn,
+        tool_name="evaluate_partnership_proposal",
+        actor_type="agent",
+        actor_id=None,
+        tier=1,
+        input_summary={"inquiry_id": inquiry_id, "guests": guests, "budget_idr": budget},
+        output_summary={"fit_score": fit_score, "recommended_area": recommended_area, "crowd_level": crowd_level},
+        status="success",
+        execution_ms=elapsed_ms,
+    )
+
+    return {
+        "inquiry_id": inquiry_id,
+        "ai_proposal_ref": f"ai-partner-{inquiry_id}",
+        "fit_score": fit_score,
+        "extracted_params": {
+            "recommended_area": recommended_area,
+            "crowd_level": crowd_level,
+            "catering_recommended": guests >= 10,
+        },
+        "draft_reply": draft_reply,
+        "recommended_tier": 3 if guests > 16 or budget >= 2_000_000 else 2,
+    }

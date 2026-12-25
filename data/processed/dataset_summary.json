@@ -1,0 +1,267 @@
+{
+  "generated_at": "2026-12-25T10:31:43",
+  "seed": 42,
+  "historical_start_date": "2024-12-26",
+  "historical_end_date": "2026-12-25",
+  "historical_days": 730,
+  "future_horizon_days": 14,
+  "future_start_date": "2026-12-26",
+  "future_end_date": "2027-01-08",
+  "tx_expanded_days": 90,
+  "row_counts": {
+    "daily_menu_sales": 10220,
+    "nhits_revenue_panel": 3650,
+    "nhits_ingredients_panel": 11680,
+    "nhits_all_targets_panel": 16060,
+    "nhits_futr_exog_14d": 308,
+    "hourly_traffic_profile": 10220,
+    "sales_transactions_90d.csv": 12507,
+    "stock_movements_90d.csv": 1685
+  },
+  "revenue_highlights_idr": {
+    "overall_daily_mean": 4084424.0,
+    "weekday_mean": 3277438.0,
+    "weekend_mean": 5159545.0,
+    "weekend_to_weekday_ratio": 1.574,
+    "total_2y_revenue": 2981629200.0
+  },
+  "futr_exog_list": [
+    "dow_sin",
+    "dow_cos",
+    "month_sin",
+    "month_cos",
+    "is_weekend",
+    "is_friday",
+    "is_saturday",
+    "is_sunday",
+    "is_payday",
+    "is_midmonth_dip",
+    "is_national_holiday",
+    "is_nataru",
+    "is_ramadan",
+    "is_lebaran",
+    "is_campus_active",
+    "is_exam_week",
+    "is_semester_break",
+    "is_graduation_ospek",
+    "promo_flag",
+    "local_event_flag"
+  ],
+  "hist_exog_list": [
+    "rain_mm",
+    "is_heavy_rain",
+    "avg_temp_c",
+    "promo_discount_pct",
+    "event_pax",
+    "is_anomaly_dip"
+  ],
+  "anomaly_dates": [
+    "2025-05-15",
+    "2025-05-16",
+    "2025-05-17",
+    "2026-02-19",
+    "2026-02-20",
+    "2026-12-13",
+    "2026-12-14"
+  ],
+  "series_stats": {
+    "DAILY_ITEMS_SOLD": {
+      "rows": 730,
+      "mean": 163.01,
+      "std": 50.32,
+      "cv": 0.3087,
+      "min": 56.0,
+      "p50": 154.0,
+      "max": 350.0
+    },
+    "ING-ARB-01": {
+      "rows": 730,
+      "mean": 1576.5,
+      "std": 491.27,
+      "cv": 0.3116,
+      "min": 506.0,
+      "p50": 1474.0,
+      "max": 3500.0
+    },
+    "ING-ARN-05": {
+      "rows": 730,
+      "mean": 1008.87,
+      "std": 344.87,
+      "cv": 0.3418,
+      "min": 315.0,
+      "p50": 952.5,
+      "max": 2650.0
+    },
+    "ING-BRW-14": {
+      "rows": 730,
+      "mean": 11.52,
+      "std": 5.28,
+      "cv": 0.4586,
+      "min": 1.0,
+      "p50": 11.0,
+      "max": 32.0
+    },
+    "ING-CHC-09": {
+      "rows": 730,
+      "mean": 193.6,
+      "std": 90.19,
+      "cv": 0.4659,
+      "min": 22.0,
+      "p50": 176.0,
+      "max": 506.0
+    },
+    "ING-CRS-13": {
+      "rows": 730,
+      "mean": 18.15,
+      "std": 7.89,
+      "cv": 0.4349,
+      "min": 3.0,
+      "p50": 17.0,
+      "max": 54.0
+    },
+    "ING-CUP-15": {
+      "rows": 730,
+      "mean": 116.18,
+      "std": 36.62,
+      "cv": 0.3152,
+      "min": 44.0,
+      "p50": 110.0,
+      "max": 250.0
+    },
+    "ING-HZL-06": {
+      "rows": 730,
+      "mean": 187.56,
+      "std": 86.34,
+      "cv": 0.4603,
+      "min": 0.0,
+      "p50": 180.0,
+      "max": 540.0
+    },
+    "ING-ICE-16": {
+      "rows": 730,
+      "mean": 9493.7,
+      "std": 3026.56,
+      "cv": 0.3188,
+      "min": 3400.0,
+      "p50": 8955.0,
+      "max": 20690.0
+    },
+    "ING-LMN-11": {
+      "rows": 730,
+      "mean": 353.92,
+      "std": 154.4,
+      "cv": 0.4363,
+      "min": 30.0,
+      "p50": 330.0,
+      "max": 855.0
+    },
+    "ING-MLK-03": {
+      "rows": 730,
+      "mean": 12213.16,
+      "std": 3842.24,
+      "cv": 0.3146,
+      "min": 4380.0,
+      "p50": 11540.0,
+      "max": 26750.0
+    },
+    "ING-MNG-10": {
+      "rows": 730,
+      "mean": 532.93,
+      "std": 269.15,
+      "cv": 0.505,
+      "min": 0.0,
+      "p50": 480.0,
+      "max": 1620.0
+    },
+    "ING-MNT-12": {
+      "rows": 730,
+      "mean": 29.42,
+      "std": 14.67,
+      "cv": 0.4986,
+      "min": 0.0,
+      "p50": 28.0,
+      "max": 84.0
+    },
+    "ING-MTC-08": {
+      "rows": 730,
+      "mean": 85.05,
+      "std": 37.05,
+      "cv": 0.4356,
+      "min": 8.0,
+      "p50": 80.0,
+      "max": 216.0
+    },
+    "ING-OAT-04": {
+      "rows": 730,
+      "mean": 1639.67,
+      "std": 1306.56,
+      "cv": 0.7968,
+      "min": 0.0,
+      "p50": 1280.0,
+      "max": 9120.0
+    },
+    "ING-RBS-02": {
+      "rows": 730,
+      "mean": 226.22,
+      "std": 78.55,
+      "cv": 0.3472,
+      "min": 66.0,
+      "p50": 210.0,
+      "max": 624.0
+    },
+    "ING-VNL-07": {
+      "rows": 730,
+      "mean": 204.96,
+      "std": 163.32,
+      "cv": 0.7968,
+      "min": 0.0,
+      "p50": 160.0,
+      "max": 1140.0
+    },
+    "REV_COFFEE": {
+      "rows": 730,
+      "mean": 2461336.58,
+      "std": 782385.11,
+      "cv": 0.3179,
+      "min": 881000.0,
+      "p50": 2322700.0,
+      "max": 5375600.0
+    },
+    "REV_FOOD": {
+      "rows": 730,
+      "mean": 155157.53,
+      "std": 171792.2,
+      "cv": 1.1072,
+      "min": 0.0,
+      "p50": 135000.0,
+      "max": 1440000.0
+    },
+    "REV_NON_COFFEE": {
+      "rows": 730,
+      "mean": 922917.26,
+      "std": 329951.28,
+      "cv": 0.3575,
+      "min": 178000.0,
+      "p50": 868000.0,
+      "max": 1891000.0
+    },
+    "REV_PASTRY": {
+      "rows": 730,
+      "mean": 545012.19,
+      "std": 215156.91,
+      "cv": 0.3948,
+      "min": 62000.0,
+      "p50": 505000.0,
+      "max": 1238000.0
+    },
+    "REV_TOTAL": {
+      "rows": 730,
+      "mean": 4084423.56,
+      "std": 1279570.7,
+      "cv": 0.3133,
+      "min": 1372000.0,
+      "p50": 3841750.0,
+      "max": 8433300.0
+    }
+  }
+}

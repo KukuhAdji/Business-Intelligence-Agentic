@@ -1,0 +1,15 @@
+sku,name,category,price_idr,cogs_idr,margin_pct,is_available
+MNU-01,Es Kopi Susu BRISE,coffee,24000,9045,62.31,True
+MNU-02,Americano Ijen,coffee,20000,5570,72.15,True
+MNU-03,Cappuccino Hangat,coffee,26000,7620,70.69,True
+MNU-04,Hazelnut Latte,coffee,29000,10770,62.86,True
+MNU-05,Vanilla Oat Latte,coffee,32000,13690,57.22,True
+MNU-06,Aren Macchiato,coffee,28000,8730,68.82,True
+MNU-07,V60 Manual Brew Ijen,coffee,27000,3840,85.78,True
+MNU-08,Matcha Latte,non_coffee,28000,8350,70.18,True
+MNU-09,Signature Dark Chocolate,non_coffee,27000,8950,66.85,True
+MNU-10,Mango Breeze,non_coffee,25000,4670,81.32,True
+MNU-11,Lemon Mint Sparkle,non_coffee,23000,3005,86.93,True
+MNU-12,Butter Croissant,pastry,22000,8500,61.36,True
+MNU-13,Fudge Brownies,pastry,20000,7200,64.0,True
+MNU-14,Paket Meeting Coffee Break,food,45000,15970,64.51,True

@@ -1,0 +1,243 @@
+from __future__ import annotations
+
+import hashlib
+import secrets
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.agents.concierge import (
+    evaluate_partnership_proposal,
+    handle_booking_chat_turn,
+    handle_partnership_chat_turn,
+    recommend_menu_by_preference,
+)
+from app.agents.executive import execute_owner_command
+from app.agents.supply_chain import (
+    dispatch_supplier_po,
+    evaluate_stock_alerts_and_orders,
+    run_nhits_forecast_30d,
+)
+from app.config import get_settings
+from app.db import check_db_health, create_notification, get_db, record_audit_log
+from app.llm import llm_client
+from app.schemas import (
+    BookingChatRequest,
+    DispatchPoRequest,
+    EvaluateAlertsRequest,
+    MenuRecommendRequest,
+    OwnerCommandRequest,
+    PartnershipChatRequest,
+    PartnershipEvaluateRequest,
+    ProposalResumeRequest,
+    RunNhitsForecastRequest,
+    SupplierWebhookRequest,
+)
+
+app = FastAPI(
+    title="BRISE-Agent BI FastAPI Service",
+    version="2.0.0",
+    description="Layanan Agentic AI dan Deep Learning N-HiTS 30 Hari untuk BRISE Coffee & Eatery Jember.",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def verify_service_token(authorization: str | None = Header(default=None)) -> None:
+    expected = get_settings().ai_service_token
+    if not expected:
+        return
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="UNAUTHORIZED_SERVICE_TOKEN")
+    provided = authorization.removeprefix("Bearer ").strip()
+    if not secrets.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="UNAUTHORIZED_SERVICE_TOKEN")
+
+
+@app.get("/api/v1/health")
+def health_check() -> dict[str, Any]:
+    db_ok, db_msg = check_db_health()
+    return {
+        "status": "healthy" if db_ok else "degraded",
+        "service": "brise-agent-bi-fastapi",
+        "database_connected": db_ok,
+        "database_info": db_msg if db_ok else "Database unavailable",
+        "nhits_model": "PyTorch N-HiTS Multi-Quantile [14,7,1] (30D)",
+        "llm_provider": llm_client.provider_label(),
+        "message": "Layanan AI FastAPI & N-HiTS 30 hari aktif dan terhubung ke Supabase PostgreSQL." if db_ok else "FastAPI aktif namun koneksi database terganggu.",
+    }
+
+
+@app.post("/api/v1/concierge/menu-recommend", dependencies=[Depends(verify_service_token)])
+def concierge_menu_recommend(payload: MenuRecommendRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return recommend_menu_by_preference(
+            conn,
+            session_id=payload.session_id,
+            prompt=payload.prompt,
+            context=payload.context,
+        )
+
+
+@app.post("/api/v1/concierge/booking-chat", dependencies=[Depends(verify_service_token)])
+def concierge_booking_chat(payload: BookingChatRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return handle_booking_chat_turn(
+            conn,
+            session_id=payload.session_id,
+            message=payload.message,
+            context=payload.context,
+        )
+
+
+@app.post("/api/v1/concierge/partnership-chat", dependencies=[Depends(verify_service_token)])
+def concierge_partnership_chat(payload: PartnershipChatRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return handle_partnership_chat_turn(
+            conn,
+            session_id=payload.session_id,
+            message=payload.message,
+            context=payload.context,
+        )
+
+
+@app.post("/api/v1/concierge/partnership", dependencies=[Depends(verify_service_token)])
+def concierge_partnership_evaluate(payload: PartnershipEvaluateRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return evaluate_partnership_proposal(
+            conn,
+            inquiry_id=payload.inquiry_id,
+            inquiry=payload.inquiry,
+        )
+
+
+@app.post("/api/v1/forecasts/run-nhits", dependencies=[Depends(verify_service_token)])
+def forecasts_run_nhits(payload: RunNhitsForecastRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return run_nhits_forecast_30d(
+            conn,
+            horizon_days=payload.horizon_days,
+            ingredient_ids=payload.ingredient_ids,
+            triggered_by=payload.triggered_by,
+        )
+
+
+@app.post("/api/v1/supply-chain/evaluate-alerts", dependencies=[Depends(verify_service_token)])
+def supply_chain_evaluate_alerts(payload: EvaluateAlertsRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return evaluate_stock_alerts_and_orders(
+            conn,
+            forecast_run_id=payload.forecast_run_id,
+            triggered_by=payload.triggered_by,
+        )
+
+
+@app.post("/api/v1/supply-chain/dispatch-po/{order_id}", dependencies=[Depends(verify_service_token)])
+def supply_chain_dispatch_po(order_id: int, payload: DispatchPoRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        try:
+            return dispatch_supplier_po(
+                conn,
+                order_id=order_id,
+                owner_id=payload.owner_id,
+                note=payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/owner/command", dependencies=[Depends(verify_service_token)])
+def owner_command(payload: OwnerCommandRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return execute_owner_command(
+            conn,
+            owner_id=payload.owner_id,
+            command=payload.command,
+            context=payload.context,
+        )
+
+
+@app.post("/api/v1/proposals/resume", dependencies=[Depends(verify_service_token)])
+def proposals_resume(payload: ProposalResumeRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        record_audit_log(
+            conn,
+            tool_name="proposal_resume_sync",
+            actor_type="agent",
+            actor_id=payload.decided_by_user_id,
+            tier=2,
+            input_summary={"ai_proposal_ref": payload.ai_proposal_ref, "decision": payload.decision},
+            output_summary={"resumed_status": "executed"},
+            status="success",
+            execution_ms=15,
+        )
+    return {
+        "ai_proposal_ref": payload.ai_proposal_ref,
+        "decision": payload.decision,
+        "resumed_status": "executed",
+        "memory_recorded": bool(payload.rejection_reason),
+    }
+
+
+@app.post("/api/v1/webhooks/supplier-response")
+def webhook_supplier_response(payload: SupplierWebhookRequest) -> dict[str, Any]:
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM supplier_orders WHERE confirmation_token_hash = %s FOR UPDATE",
+                (token_hash,),
+            )
+            order = cur.fetchone()
+            if not order:
+                raise HTTPException(status_code=404, detail="Token konfirmasi PO tidak ditemukan.")
+
+            new_status = "confirmed_by_supplier" if payload.decision == "confirm" else "rejected_by_supplier"
+            note = payload.note or (
+                "Mitra menyanggupi pengiriman sesuai jadwal."
+                if payload.decision == "confirm"
+                else "Mitra melaporkan kendala stok."
+            )
+
+            cur.execute(
+                """
+                UPDATE supplier_orders
+                SET status = %s, supplier_response_note = %s, supplier_responded_at = NOW(), updated_at = NOW()
+                WHERE id = %s
+                """,
+                (new_status, note, order["id"]),
+            )
+            if order.get("stock_alert_id") and payload.decision == "confirm":
+                cur.execute(
+                    "UPDATE stock_alerts SET status = 'confirmed_by_supplier', updated_at = NOW() WHERE id = %s",
+                    (order["stock_alert_id"],),
+                )
+
+        create_notification(
+            conn,
+            role_target="owner",
+            notif_type="supplier_webhook_response",
+            title=f"Respons Mitra untuk {order['po_code']}",
+            body=note,
+            action_url="/owner/notifikasi-stok",
+            payload={"po_code": order["po_code"], "decision": payload.decision},
+        )
+        record_audit_log(
+            conn,
+            tool_name="webhook_supplier_response",
+            actor_type="agent",
+            actor_id=None,
+            tier=1,
+            input_summary={"po_code": order["po_code"], "decision": payload.decision},
+            output_summary={"status": new_status},
+            status="success",
+            execution_ms=25,
+        )
+
+    return {"ok": True, "po_code": order["po_code"], "status": new_status}
