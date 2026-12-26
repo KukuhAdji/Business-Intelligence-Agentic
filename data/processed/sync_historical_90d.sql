@@ -12672,7 +12672,7 @@ JOIN menu_items m ON m.sku = v.menu_sku;
 -- 2. Insert stock_movements (resolved via ingredients.sku & manager user)
 INSERT INTO stock_movements (ingredient_id, movement_type, quantity_delta, stock_after, reference_type, reference_id, notes, occurred_at, created_by, created_at, updated_at)
 SELECT i.id, v.mtype, v.delta, v.after_stock, v.ref_type, NULL, v.notes, v.occurred_at,
-       (SELECT id FROM users WHERE email = 'manager@brise.id' LIMIT 1),
+       (SELECT id FROM users WHERE role = 'manager' ORDER BY id LIMIT 1),
        v.occurred_at, v.occurred_at
 FROM (VALUES
   ('ING-ARB-01', 'out', -2120.000, 16730.000, 'sales_daily', 'Pemakaian harian aktual berdasarkan konversi BOM penjualan POS', '2026-09-27 22:00:00+07:00'::timestamptz),
@@ -13180,7 +13180,7 @@ JOIN ingredients i ON i.sku = v.ing_sku;
 
 INSERT INTO stock_movements (ingredient_id, movement_type, quantity_delta, stock_after, reference_type, reference_id, notes, occurred_at, created_by, created_at, updated_at)
 SELECT i.id, v.mtype, v.delta, v.after_stock, v.ref_type, NULL, v.notes, v.occurred_at,
-       (SELECT id FROM users WHERE email = 'manager@brise.id' LIMIT 1),
+       (SELECT id FROM users WHERE role = 'manager' ORDER BY id LIMIT 1),
        v.occurred_at, v.occurred_at
 FROM (VALUES
   ('ING-MLK-03', 'out', -18960.000, 31590.000, 'sales_daily', 'Pemakaian harian aktual berdasarkan konversi BOM penjualan POS', '2026-10-24 22:00:00+07:00'::timestamptz),
@@ -13688,7 +13688,7 @@ JOIN ingredients i ON i.sku = v.ing_sku;
 
 INSERT INTO stock_movements (ingredient_id, movement_type, quantity_delta, stock_after, reference_type, reference_id, notes, occurred_at, created_by, created_at, updated_at)
 SELECT i.id, v.mtype, v.delta, v.after_stock, v.ref_type, NULL, v.notes, v.occurred_at,
-       (SELECT id FROM users WHERE email = 'manager@brise.id' LIMIT 1),
+       (SELECT id FROM users WHERE role = 'manager' ORDER BY id LIMIT 1),
        v.occurred_at, v.occurred_at
 FROM (VALUES
   ('ING-CHC-09', 'out', -308.000, 1176.000, 'sales_daily', 'Pemakaian harian aktual berdasarkan konversi BOM penjualan POS', '2026-11-20 22:00:00+07:00'::timestamptz),
@@ -14196,7 +14196,7 @@ JOIN ingredients i ON i.sku = v.ing_sku;
 
 INSERT INTO stock_movements (ingredient_id, movement_type, quantity_delta, stock_after, reference_type, reference_id, notes, occurred_at, created_by, created_at, updated_at)
 SELECT i.id, v.mtype, v.delta, v.after_stock, v.ref_type, NULL, v.notes, v.occurred_at,
-       (SELECT id FROM users WHERE email = 'manager@brise.id' LIMIT 1),
+       (SELECT id FROM users WHERE role = 'manager' ORDER BY id LIMIT 1),
        v.occurred_at, v.occurred_at
 FROM (VALUES
   ('ING-OAT-04', 'out', -800.000, 10940.000, 'sales_daily', 'Pemakaian harian aktual berdasarkan konversi BOM penjualan POS', '2026-12-16 22:00:00+07:00'::timestamptz),

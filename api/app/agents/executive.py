@@ -58,12 +58,14 @@ def execute_owner_command(
         user_prompt=f"Perintah/Pertanyaan Pemilik: {command}\nSnapshot Data Aktual: {json.dumps(snapshot, default=str)}",
     )
     if not reply:
+        actual_fmt = f"{snapshot['actual_revenue_30d']:,}".replace(",", ".")
+        proj_fmt = f"{snapshot['projected_revenue_30d']:,}".replace(",", ".")
         reply = (
-            f"Ringkasan operasional saat ini: omset 30 hari terakhir Rp {snapshot['actual_revenue_30d']:,}, "
-            f"proyeksi N-HiTS 30 hari ke depan Rp {snapshot['projected_revenue_30d']:,}, "
+            f"Ringkasan operasional saat ini: omset 30 hari terakhir Rp {actual_fmt}, "
+            f"proyeksi N-HiTS 30 hari ke depan Rp {proj_fmt}, "
             f"terdapat {snapshot['active_stock_alerts']} peringatan stok aktif, {snapshot['draft_pos']} draf PO siap kirim, "
             f"dan {snapshot['pending_partnerships']} pengajuan kerja sama menunggu keputusan."
-        ).replace(",", ".")
+        )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     record_audit_log(
@@ -511,9 +513,11 @@ def _handle_publish_bundling(
         "tool_steps": tool_steps,
         "reply_text": (
             f"Paket {bundle_meta['bundle_title']} resmi diaktifkan dengan harga bundling "
-            f"Rp {bundle_price:,} (normal Rp {normal_price:,}, estimasi margin {actual_margin}%, patuh guardrail >= {min_margin:.1f}%). "
+            f"Rp {bundle_price:,}".replace(",", ".")
+            + f" (normal Rp {normal_price:,}".replace(",", ".")
+            + f", estimasi margin {actual_margin}%, patuh guardrail >= {min_margin:.1f}%). "
             "Menu ini kini ikut diprioritaskan pada rekomendasi AI pelanggan."
-        ).replace(",", "."),
+        ),
         "execution_result": {"type": "promo_bundle", "bundle": bundle_meta},
     }
 

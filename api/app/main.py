@@ -21,6 +21,7 @@ from app.agents.supply_chain import (
 )
 from app.config import get_settings
 from app.db import check_db_health, create_notification, get_db, record_audit_log
+from app.forecasting.nhits_model import get_nhits_artifact_status
 from app.llm import llm_client
 from app.schemas import (
     BookingChatRequest,
@@ -63,14 +64,30 @@ def verify_service_token(authorization: str | None = Header(default=None)) -> No
 @app.get("/api/v1/health")
 def health_check() -> dict[str, Any]:
     db_ok, db_msg = check_db_health()
+    artifact_info = get_nhits_artifact_status(get_settings().resolved_model_dir())
+    artifact_loaded = bool(artifact_info.get("loaded", False))
+    healthy = db_ok and artifact_loaded
+
+    if healthy:
+        msg = (
+            f"Layanan AI FastAPI aktif dengan model terlatih {artifact_info['model_label']} "
+            f"(WAPE CV {artifact_info.get('benchmark_wape_14d_pct', '-')}%), terhubung ke Supabase PostgreSQL."
+        )
+    elif db_ok:
+        msg = "FastAPI & Supabase aktif, namun artefak model N-HiTS belum termuat (mode fallback)."
+    else:
+        msg = "FastAPI aktif namun koneksi database Supabase terganggu."
+
     return {
-        "status": "healthy" if db_ok else "degraded",
+        "status": "healthy" if healthy else "degraded",
         "service": "brise-agent-bi-fastapi",
         "database_connected": db_ok,
         "database_info": db_msg if db_ok else "Database unavailable",
-        "nhits_model": "PyTorch N-HiTS Multi-Quantile [14,7,1] (30D)",
+        "nhits_artifact_loaded": artifact_loaded,
+        "nhits_model": artifact_info["model_label"],
+        "nhits_artifact_info": artifact_info,
         "llm_provider": llm_client.provider_label(),
-        "message": "Layanan AI FastAPI & N-HiTS 30 hari aktif dan terhubung ke Supabase PostgreSQL." if db_ok else "FastAPI aktif namun koneksi database terganggu.",
+        "message": msg,
     }
 
 

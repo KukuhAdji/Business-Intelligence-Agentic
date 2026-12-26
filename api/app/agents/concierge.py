@@ -300,8 +300,9 @@ def handle_partnership_chat_turn(
             cur.execute(
                 """
                 SELECT q50 FROM forecast_results
-                WHERE target_type = 'revenue' AND forecast_date = %s
-                ORDER BY id DESC LIMIT 1
+                WHERE forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
+                  AND target_type = 'revenue' AND target_id IS NULL AND forecast_date = %s
+                LIMIT 1
                 """,
                 (req_date_str,),
             )
@@ -391,7 +392,9 @@ def evaluate_partnership_proposal(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT AVG(q50) AS avg_rev FROM forecast_results WHERE target_type = 'revenue'
+                    SELECT AVG(q50) AS avg_rev FROM forecast_results
+                    WHERE forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
+                      AND target_type = 'revenue' AND target_id IS NULL
                     """
                 )
                 avg_row = cur.fetchone()
@@ -399,8 +402,9 @@ def evaluate_partnership_proposal(
                 cur.execute(
                     """
                     SELECT q50 FROM forecast_results
-                    WHERE target_type = 'revenue' AND forecast_date = %s
-                    ORDER BY id DESC LIMIT 1
+                    WHERE forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
+                      AND target_type = 'revenue' AND target_id IS NULL AND forecast_date = %s
+                    LIMIT 1
                     """,
                     (d,),
                 )

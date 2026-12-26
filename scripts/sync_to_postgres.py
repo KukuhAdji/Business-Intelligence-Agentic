@@ -102,7 +102,7 @@ def build_transactional_sql(
             "INSERT INTO stock_movements "
             "(ingredient_id, movement_type, quantity_delta, stock_after, reference_type, reference_id, notes, occurred_at, created_by, created_at, updated_at)\n"
             "SELECT i.id, v.mtype, v.delta, v.after_stock, v.ref_type, NULL, v.notes, v.occurred_at,\n"
-            "       (SELECT id FROM users WHERE email = 'manager@brise.id' LIMIT 1),\n"
+            "       (SELECT id FROM users WHERE role = 'manager' ORDER BY id LIMIT 1),\n"
             "       v.occurred_at, v.occurred_at\n"
             "FROM (VALUES\n  "
             + ",\n  ".join(val_rows)
