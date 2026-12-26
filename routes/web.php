@@ -98,6 +98,9 @@ Route::prefix('owner')
 
         Route::get('/command-center', [OwnerCommandController::class, 'index'])->name('command-center.index');
         Route::post('/command-center/execute', [OwnerCommandController::class, 'execute'])->name('command-center.execute');
+        Route::post('/command-center/proposals/{proposal}/decide', [OwnerCommandController::class, 'decideProposal'])->name('command-center.proposals.decide');
+        Route::patch('/command-center/threads/{threadId}', [OwnerCommandController::class, 'renameThread'])->name('command-center.threads.rename');
+        Route::delete('/command-center/threads/{threadId}', [OwnerCommandController::class, 'deleteThread'])->name('command-center.threads.delete');
 
         Route::get('/notifikasi-stok', [OwnerStockAlertController::class, 'index'])->name('stock-alerts.index');
         Route::post('/notifikasi-stok/orders/{supplierOrder}/dispatch', [OwnerStockAlertController::class, 'dispatchPo'])->name('stock-alerts.dispatch');
