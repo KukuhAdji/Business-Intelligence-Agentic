@@ -473,13 +473,22 @@ def handle_partnership_chat_turn(
     message: str,
     context: dict[str, Any],
 ) -> dict[str, Any]:
-    """Answer prospective partner questions using N-HiTS crowd forecast and room capacities."""
+    """Answer prospective business partner questions (Sponsorship, Supplier, Investor, Open Tenant)."""
     started = time.perf_counter()
+    event_type = str(context.get("event_type") or "").strip().lower()
     req_date_str = context.get("requested_date")
-    guests = context.get("guests_estimate")
 
-    crowd_note = "Hari kerja (Senin-Kamis) cenderung lebih lega dibandingkan akhir pekan (Jumat malam-Minggu)."
-    if req_date_str:
+    type_labels = {
+        "sponsorship": "Sponsorship",
+        "supplier": "Mitra Kerja Sama / Supplier",
+        "investor": "Investor",
+        "open_tenant": "Open Tenant",
+        "other": "Kolaborasi Bisnis Lainnya",
+    }
+    type_label = type_labels.get(event_type, "Kerja Sama Bisnis")
+
+    crowd_note = ""
+    if event_type == "open_tenant" and req_date_str:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -494,29 +503,49 @@ def handle_partnership_chat_turn(
             if fc:
                 q50 = float(fc["q50"])
                 crowd_note = (
-                    f"Berdasarkan proyeksi N-HiTS tanggal {req_date_str}, estimasi omset gerai sekitar "
+                    f"Berdasarkan proyeksi trafik N-HiTS tanggal {req_date_str}, estimasi omset gerai sekitar "
                     f"Rp {int(round(q50)):,}".replace(",", ".")
-                    + (" (kepadatan tinggi, disarankan Meeting Corner VIP atau skema minimum order)." if q50 >= 4_200_000 else " (kepadatan normal, sangat kondusif untuk acara komunitas).")
+                    + (" (potensi traffic tinggi untuk aktivasi tenant)." if q50 >= 4_200_000 else " (traffic stabil dan kondusif).")
                 )
 
     reply = llm_client.generate_text(
         system_prompt=(
-            "Anda adalah AI Partnership Concierge BRISE Coffee & Eatery Jember. "
-            "Jelaskan kapasitas ruang (Meeting Corner A 10 pax, Meeting Corner VIP 16 pax, Outdoor Patio hingga 30 pax), "
-            "skema minimum order atau paket coffee break, dan jelaskan alur pengajuan: isi formulir beserta email aktif di panel kanan, "
-            "pengajuan langsung dicatat dengan status menunggu konfirmasi Pemilik, dan setelah disetujui Pemilik, email konfirmasi dikirim dengan batas waktu 2x24 jam. "
-            "Jawab sebagai teks biasa dalam Bahasa Indonesia sopan dan lugas, tanpa tanda bintang Markdown **, tanpa pagar ###, tanpa emoji, dan tanpa em dash."
+            "Anda adalah AI Business Partnership Concierge BRISE Coffee & Eatery Jember. "
+            "BRISE membuka 4 jalur kerja sama bisnis utama: "
+            "(1) Sponsorship (dukungan dana/produk/co-branding dengan benefit eksposur & aktivasi brand), "
+            "(2) Mitra Kerja Sama / Supplier (pasokan biji kopi, susu, bahan baku F&B, kemasan, dengan informasi kategori, MOQ, harga satuan, dan lead time), "
+            "(3) Investor (pendanaan ekspansi, skema bagi hasil/ekuitas, dan ekspektasi ROI), "
+            "(4) Open Tenant (booth F&B/merchandise/brand kolaborasi di area BRISE dengan informasi jenis produk, ukuran booth/listrik, dan jam operasional). "
+            "Arahkan calon mitra untuk memilih kategori di formulir panel kanan, mengisi email bisnis aktif dan rincian proposal (serta unggah PDF pitch deck/katalog harga jika ada). "
+            "Jelaskan bahwa proposal langsung dicatat menunggu konfirmasi Pemilik, dan setelah disetujui, email konfirmasi dengan batas waktu 2x24 jam akan dikirim. "
+            "Untuk reservasi meja atau ruang acara pribadi, arahkan ke halaman /booking. "
+            "Jawab sebagai teks biasa dalam Bahasa Indonesia yang profesional, sopan, dan lugas, tanpa tanda bintang Markdown **, tanpa pagar ###, tanpa emoji, dan tanpa em dash."
         ),
-        user_prompt=f"Pertanyaan calon mitra: {message}\nInfo proyeksi tanggal: {crowd_note}\nEstimasi peserta: {guests}",
+        user_prompt=(
+            f"Pertanyaan calon mitra: {message}\n"
+            f"Kategori dipilih: {type_label}\n"
+            f"{('Info proyeksi trafik tenant: ' + crowd_note) if crowd_note else ''}"
+        ),
     )
 
     if reply:
         reply = _clean_concierge_plain_text(reply)
     else:
+        default_tips = {
+            "sponsorship": "Untuk Sponsorship, siapkan bentuk dukungan (dana tunai/produk/media), nilai sponsorship, target audiens, serta eksposur brand yang diharapkan.",
+            "supplier": "Untuk Mitra Supplier, cantumkan kategori bahan baku/jasa, kisaran harga satuan, MOQ, kapasitas pasok bulanan, dan lead time pengiriman.",
+            "investor": "Untuk Investor, sampaikan skema investasi (bagi hasil/ekuitas), estimasi nilai dana, ekspektasi ROI, serta latar belakang/portofolio singkat Anda.",
+            "open_tenant": "Untuk Open Tenant, informasikan jenis produk, kebutuhan ukuran booth/daya listrik, rencana jam operasional, dan estimasi budget sewa.",
+        }
+        tip = default_tips.get(
+            event_type,
+            "BRISE membuka kerja sama bisnis untuk kategori Sponsorship, Mitra Supplier, Investor, dan Open Tenant.",
+        )
         reply = (
-            f"Terima kasih telah menghubungi BRISE Coffee & Eatery Jember. {crowd_note} "
-            "Untuk acara komunitas atau workshop, tersedia Meeting Corner A (10 org), Meeting Corner VIP (16 org), dan Outdoor Patio (hingga 30 org) dengan skema paket konsumsi atau bagi hasil. "
-            "Silakan isi formulir beserta email aktif dan unggah PDF proposal di panel kanan. Pengajuan langsung dicatat menunggu konfirmasi Pemilik, dan setelah disetujui, email konfirmasi dengan batas waktu 2x24 jam akan dikirim ke email Anda."
+            f"Terima kasih telah menghubungi BRISE Coffee & Eatery Jember. {tip} "
+            f"{(crowd_note + ' ') if crowd_note else ''}"
+            "Silakan lengkapi formulir proposal beserta email bisnis aktif di panel kanan (dan unggah PDF pitch deck/katalog jika ada). "
+            "Proposal Anda langsung dicatat menunggu konfirmasi Pemilik, lalu setelah disetujui, email konfirmasi berlaku 2x24 jam akan dikirim ke email Anda."
         )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -526,7 +555,7 @@ def handle_partnership_chat_turn(
         actor_type="agent",
         actor_id=None,
         tier=1,
-        input_summary={"session_id": session_id, "requested_date": req_date_str},
+        input_summary={"session_id": session_id, "event_type": event_type, "requested_date": req_date_str},
         output_summary={"answered": True},
         status="success",
         execution_ms=elapsed_ms,
@@ -536,9 +565,9 @@ def handle_partnership_chat_turn(
         "session_id": session_id,
         "reply_text": reply,
         "extracted_params": {
+            "event_type": event_type or None,
             "requested_date": req_date_str,
-            "guests_estimate": guests,
-            "crowd_note": crowd_note,
+            "crowd_note": crowd_note or None,
         },
     }
 
@@ -549,76 +578,126 @@ def evaluate_partnership_proposal(
     inquiry_id: int,
     inquiry: dict[str, Any],
 ) -> dict[str, Any]:
-    """Compute partnership fit_score against N-HiTS crowd forecast and generate initial reply draft."""
+    """Compute business partnership fit_score tailored to sponsorship, supplier, investor, or open_tenant."""
     started = time.perf_counter()
-    guests = int(inquiry.get("guests_estimate") or 15)
     budget = int(inquiry.get("budget_idr") or 0)
+    event_type = str(inquiry.get("event_type") or "other").strip().lower()
     req_date_str = inquiry.get("requested_date")
-    event_type = str(inquiry.get("event_type") or "community_event")
+    biz_details = inquiry.get("business_details") if isinstance(inquiry.get("business_details"), dict) else {}
+    company_url = str(inquiry.get("company_profile_url") or "").strip()
+    duration = str(inquiry.get("partnership_duration") or "").strip()
+    scheme = str(inquiry.get("revenue_share_scheme") or "").strip()
 
-    score = 68.0
-    crowd_level = "normal"
+    type_labels = {
+        "sponsorship": "Sponsorship",
+        "supplier": "Mitra Kerja Sama / Supplier",
+        "investor": "Investor",
+        "open_tenant": "Open Tenant",
+        "other": "Kolaborasi Bisnis Lainnya",
+    }
+    type_label = type_labels.get(event_type, "Kerja Sama Bisnis")
 
-    if 8 <= guests <= 35:
-        score += 12.0
-    elif guests > 50:
-        score -= 8.0
+    score = 62.0
+    crowd_level = "not_applicable"
+    evaluation_notes: list[str] = []
 
-    if budget >= 2_500_000:
-        score += 12.0
-    elif budget >= 1_000_000:
-        score += 7.0
+    if company_url:
+        score += 5.0
+        evaluation_notes.append("Tautan profil perusahaan/brand tersedia")
+    if duration:
+        score += 3.0
+    if scheme:
+        score += 4.0
 
-    if event_type in ("workshop", "community_screening", "corporate_meeting"):
-        score += 6.0
+    if event_type == "sponsorship":
+        if budget >= 10_000_000:
+            score += 18.0
+        elif budget >= 3_000_000:
+            score += 11.0
+        elif budget > 0:
+            score += 5.0
+        if biz_details.get("brand_benefit"):
+            score += 5.0
+            evaluation_notes.append("Benefit brand terdefinisi jelas")
+        if biz_details.get("sponsorship_tier"):
+            score += 3.0
+        recommended_action = "Tinjau kecocokan nilai brand dan paket eksposur sponsorship."
 
-    if req_date_str:
-        try:
-            d = datetime.strptime(str(req_date_str)[:10], "%Y-%m-%d").date()
-            is_weekend = d.weekday() in (4, 5, 6)
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT AVG(q50) AS avg_rev FROM forecast_results
-                    WHERE forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
-                      AND target_type = 'revenue' AND target_id IS NULL
-                    """
-                )
-                avg_row = cur.fetchone()
-                avg_rev = float(avg_row["avg_rev"]) if avg_row and avg_row["avg_rev"] else 3_500_000.0
-                cur.execute(
-                    """
-                    SELECT q50 FROM forecast_results
-                    WHERE forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
-                      AND target_type = 'revenue' AND target_id IS NULL AND forecast_date = %s
-                    LIMIT 1
-                    """,
-                    (d,),
-                )
-                fc_row = cur.fetchone()
-                if fc_row:
-                    q50 = float(fc_row["q50"])
-                    if q50 > avg_rev * 1.15:
-                        crowd_level = "high"
-                        if budget < 2_000_000:
-                            score -= 10.0
-                    else:
-                        crowd_level = "low_to_normal"
-                        score += 6.0
-                elif not is_weekend:
-                    crowd_level = "weekday_available"
-                    score += 5.0
-        except Exception:
-            pass
+    elif event_type == "supplier":
+        if biz_details.get("supply_category"):
+            score += 8.0
+            evaluation_notes.append(f"Kategori pasok: {biz_details['supply_category']}")
+        if biz_details.get("moq_and_capacity"):
+            score += 6.0
+        if biz_details.get("unit_price_range"):
+            score += 6.0
+        lead_time = biz_details.get("lead_time_days")
+        if isinstance(lead_time, int) and 0 <= lead_time <= 3:
+            score += 6.0
+            evaluation_notes.append(f"Lead time cepat ({lead_time} hari)")
+        elif isinstance(lead_time, int) and lead_time <= 7:
+            score += 3.0
+        recommended_action = "Bandingkan harga satuan, MOQ, dan sampel produk dengan supplier aktif."
+
+    elif event_type == "investor":
+        if budget >= 100_000_000:
+            score += 18.0
+        elif budget >= 25_000_000:
+            score += 12.0
+        elif budget > 0:
+            score += 6.0
+        if biz_details.get("investment_scheme"):
+            score += 6.0
+            evaluation_notes.append(f"Skema: {biz_details['investment_scheme']}")
+        if biz_details.get("expected_roi"):
+            score += 4.0
+        recommended_action = "Jadwalkan pertemuan tertutup bersama Pemilik untuk uji tuntas (due diligence)."
+
+    elif event_type == "open_tenant":
+        if biz_details.get("tenant_product_type"):
+            score += 8.0
+            evaluation_notes.append(f"Produk tenant: {biz_details['tenant_product_type']}")
+        if biz_details.get("booth_size_needs"):
+            score += 5.0
+        if budget >= 1_500_000:
+            score += 7.0
+        elif budget > 0:
+            score += 3.0
+        if req_date_str:
+            try:
+                d = datetime.strptime(str(req_date_str)[:10], "%Y-%m-%d").date()
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT q50 FROM forecast_results
+                        WHERE forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
+                          AND target_type = 'revenue' AND target_id IS NULL AND forecast_date = %s
+                        LIMIT 1
+                        """,
+                        (d,),
+                    )
+                    fc_row = cur.fetchone()
+                    if fc_row:
+                        q50 = float(fc_row["q50"])
+                        crowd_level = "high" if q50 >= 4_200_000 else "low_to_normal"
+                        score += 5.0 if crowd_level == "high" else 3.0
+            except Exception:
+                pass
+        recommended_action = "Verifikasi kelengkapan listrik, ukuran booth, dan keselarasan produk dengan menu BRISE."
+
+    else:
+        if budget >= 5_000_000:
+            score += 10.0
+        elif budget > 0:
+            score += 5.0
+        recommended_action = "Tinjau manual relevansi proposal dengan prioritas bisnis BRISE."
 
     fit_score = round(min(98.0, max(35.0, score)), 2)
-    recommended_area = "MC-02 (Meeting Corner VIP)" if guests <= 18 else "OUT-03 (Outdoor Patio) + MC-02"
 
     draft_reply = (
         f"Halo {inquiry.get('organization_name', 'Calon Mitra')}, terima kasih telah mengajukan proposal "
-        f"{inquiry.get('event_title', 'kerja sama')} ke BRISE Coffee & Eatery Jember. "
-        f"Untuk estimasi {guests} peserta, kami merekomendasikan area {recommended_area}. "
-        "Proposal Anda sedang ditinjau oleh Pemilik BRISE beserta kesesuaian jadwal operasional gerai."
+        f"{type_label} berjudul {inquiry.get('event_title', 'kerja sama bisnis')} ke BRISE Coffee & Eatery Jember. "
+        "Proposal Anda sedang ditinjau oleh Pemilik BRISE. Jika disetujui, email konfirmasi resmi berlaku 2x24 jam akan dikirimkan kepada Anda."
     )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -628,8 +707,8 @@ def evaluate_partnership_proposal(
         actor_type="agent",
         actor_id=None,
         tier=1,
-        input_summary={"inquiry_id": inquiry_id, "guests": guests, "budget_idr": budget},
-        output_summary={"fit_score": fit_score, "recommended_area": recommended_area, "crowd_level": crowd_level},
+        input_summary={"inquiry_id": inquiry_id, "event_type": event_type, "budget_idr": budget},
+        output_summary={"fit_score": fit_score, "crowd_level": crowd_level, "notes_count": len(evaluation_notes)},
         status="success",
         execution_ms=elapsed_ms,
     )
@@ -639,10 +718,11 @@ def evaluate_partnership_proposal(
         "ai_proposal_ref": f"ai-partner-{inquiry_id}",
         "fit_score": fit_score,
         "extracted_params": {
-            "recommended_area": recommended_area,
+            "partnership_type_label": type_label,
             "crowd_level": crowd_level,
-            "catering_recommended": guests >= 10,
+            "evaluation_notes": evaluation_notes,
+            "recommended_action": recommended_action,
         },
         "draft_reply": draft_reply,
-        "recommended_tier": 3 if guests > 16 or budget >= 2_000_000 else 2,
+        "recommended_tier": 3,
     }
