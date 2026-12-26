@@ -4,13 +4,17 @@ namespace App\Http\Controllers\Owner;
 
 use App\Contracts\AiServiceInterface;
 use App\Http\Controllers\Controller;
+use App\Models\AgentActionProposal;
+use App\Models\AgentAuditLog;
 use App\Models\BusinessRule;
 use App\Models\OwnerCommandSession;
 use App\Models\PartnershipInquiry;
 use App\Models\StockAlert;
 use App\Models\SupplierOrder;
+use App\Services\AI\NvidiaAgenticAiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class OwnerCommandController extends Controller
@@ -21,13 +25,43 @@ class OwnerCommandController extends Controller
 
     public function index(Request $request): View
     {
-        $sessions = OwnerCommandSession::query()
+        $allSessions = OwnerCommandSession::query()
             ->where('owner_id', $request->user()->id)
-            ->latest()
-            ->limit(15)
-            ->get()
-            ->reverse()
-            ->values();
+            ->orderBy('created_at')
+            ->get();
+
+        $threads = $allSessions
+            ->groupBy(fn (OwnerCommandSession $s): string => $s->thread_id ?: 'legacy')
+            ->map(function ($group, string $threadId): array {
+                $first = $group->first();
+                $last = $group->last();
+                $fallbackTitle = $threadId === 'legacy'
+                    ? 'Riwayat Sebelumnya'
+                    : Str::limit((string) $first->command_text, 44, '...');
+
+                return [
+                    'id' => $threadId,
+                    'title' => (string) ($last->thread_title ?: $first->thread_title ?: $fallbackTitle),
+                    'updated_at' => $last->created_at?->translatedFormat('d M H:i'),
+                    'updated_ts' => $last->created_at?->timestamp ?? 0,
+                    'messages' => $group->map(fn (OwnerCommandSession $s): array => [
+                        'id' => $s->id,
+                        'command_text' => $s->command_text,
+                        'reply_text' => $s->reply_text,
+                        'intent' => $s->intent,
+                        'status' => $s->status,
+                        'tool_steps' => $s->tool_steps ?? [],
+                        'execution_result' => $s->execution_result,
+                        'execution_ms' => $s->execution_ms,
+                        'created_at' => $s->created_at?->translatedFormat('d M Y H:i'),
+                        'traceOpen' => false,
+                        'thinkingOpen' => false,
+                    ])->values()->all(),
+                ];
+            })
+            ->sortByDesc('updated_ts')
+            ->values()
+            ->all();
 
         $pendingAlerts = StockAlert::query()
             ->with(['ingredient.preferredSupplier', 'supplierOrders'])
@@ -49,9 +83,24 @@ class OwnerCommandController extends Controller
             ->limit(5)
             ->get();
 
+        $pendingProposals = AgentActionProposal::query()
+            ->where('status', AgentActionProposal::STATUS_PENDING_APPROVAL)
+            ->latest()
+            ->limit(10)
+            ->get()
+            ->map(fn (AgentActionProposal $p): array => [
+                'id' => $p->id,
+                'proposal_code' => $p->proposal_code,
+                'proposal_type' => $p->proposal_type,
+                'title' => $p->title,
+                'summary' => $p->summary,
+                'tier' => $p->tier,
+                'payload' => $p->payload ?? [],
+                'created_at' => $p->created_at?->translatedFormat('d M H:i'),
+            ])->values()->all();
+
         $rules = BusinessRule::query()->orderBy('id')->get();
 
-        // Contextual quick command suggestions grounded in live DB records.
         $quickPrompts = [];
         if ($draftOrders->isNotEmpty()) {
             $firstOrder = $draftOrders->first();
@@ -68,7 +117,9 @@ class OwnerCommandController extends Controller
         $quickPrompts[] = 'Buatkan promo bundling croissant dan kopi untuk akhir pekan dengan margin minimal 38%';
 
         return view('owner.command-center', [
-            'sessions' => $sessions,
+            'threads' => $threads,
+            'sessions' => $allSessions->take(-15)->values(),
+            'pendingProposals' => $pendingProposals,
             'pendingAlerts' => $pendingAlerts,
             'draftOrders' => $draftOrders,
             'pendingPartnerships' => $pendingPartnerships,
@@ -81,25 +132,67 @@ class OwnerCommandController extends Controller
     public function execute(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'command' => ['required', 'string', 'min:4', 'max:1000'],
+            'command' => ['required', 'string', 'min:2', 'max:1500'],
+            'thread_id' => ['nullable', 'string', 'max:64'],
         ], [
             'command.required' => 'Tuliskan perintah untuk Executive Command Agent.',
         ]);
 
         $owner = $request->user();
         $commandText = trim(strip_tags((string) $validated['command']));
+        $incomingThreadId = isset($validated['thread_id']) ? trim((string) $validated['thread_id']) : '';
+
+        $isNewThread = $incomingThreadId === '';
+        $threadId = $isNewThread ? 'thr-'.Str::lower(Str::random(10)) : $incomingThreadId;
+
+        $historyMessages = [];
+        $existingTitle = null;
+
+        if (! $isNewThread) {
+            $previousTurns = OwnerCommandSession::query()
+                ->where('owner_id', $owner->id)
+                ->when(
+                    $threadId === 'legacy',
+                    fn ($q) => $q->whereNull('thread_id'),
+                    fn ($q) => $q->where('thread_id', $threadId),
+                )
+                ->latest()
+                ->limit(60)
+                ->get()
+                ->reverse();
+
+            foreach ($previousTurns as $turn) {
+                if ($turn->thread_title) {
+                    $existingTitle = $turn->thread_title;
+                }
+                $historyMessages[] = ['role' => 'user', 'content' => (string) $turn->command_text];
+                $historyMessages[] = ['role' => 'assistant', 'content' => (string) $turn->reply_text];
+            }
+        }
+
         $startedAt = microtime(true);
 
         $response = $this->aiService->executeOwnerCommand($owner->id, $commandText, [
             'owner_name' => $owner->name,
             'owner_email' => $owner->email,
+            'thread_id' => $threadId,
+            'history' => $historyMessages,
         ]);
+
+        $threadTitle = $existingTitle;
+        if ($threadTitle === null) {
+            $threadTitle = $this->aiService instanceof NvidiaAgenticAiService
+                ? $this->aiService->generateThreadTitle($commandText)
+                : Str::limit($commandText, 48, '...');
+        }
 
         $latencyMs = (int) ($response['latency_ms'] ?? round((microtime(true) - $startedAt) * 1000));
         $status = (string) ($response['status'] ?? (($response['ai_connected'] ?? false) ? 'completed' : 'failed'));
 
         $session = OwnerCommandSession::create([
             'owner_id' => $owner->id,
+            'thread_id' => $threadId === 'legacy' ? null : $threadId,
+            'thread_title' => $threadTitle,
             'command_text' => $commandText,
             'intent' => (string) ($response['intent'] ?? 'general_executive'),
             'tool_steps' => is_array($response['tool_steps'] ?? null) ? $response['tool_steps'] : [],
@@ -109,8 +202,26 @@ class OwnerCommandController extends Controller
             'execution_ms' => $latencyMs,
         ]);
 
+        $latestPendingProposals = AgentActionProposal::query()
+            ->where('status', AgentActionProposal::STATUS_PENDING_APPROVAL)
+            ->latest()
+            ->limit(10)
+            ->get()
+            ->map(fn (AgentActionProposal $p): array => [
+                'id' => $p->id,
+                'proposal_code' => $p->proposal_code,
+                'proposal_type' => $p->proposal_type,
+                'title' => $p->title,
+                'summary' => $p->summary,
+                'tier' => $p->tier,
+                'payload' => $p->payload ?? [],
+                'created_at' => $p->created_at?->translatedFormat('d M H:i'),
+            ])->values()->all();
+
         return response()->json([
             'id' => $session->id,
+            'thread_id' => $threadId,
+            'thread_title' => $threadTitle,
             'ai_connected' => (bool) ($response['ai_connected'] ?? false),
             'intent' => $session->intent,
             'status' => $session->status,
@@ -119,6 +230,100 @@ class OwnerCommandController extends Controller
             'execution_result' => $session->execution_result,
             'execution_ms' => $session->execution_ms,
             'created_at' => $session->created_at?->translatedFormat('d M Y H:i'),
+            'updated_at' => $session->created_at?->translatedFormat('d M H:i'),
+            'pending_proposals' => $latestPendingProposals,
+        ]);
+    }
+
+    public function decideProposal(Request $request, AgentActionProposal $proposal): JsonResponse
+    {
+        $validated = $request->validate([
+            'decision' => ['required', 'in:approve,reject'],
+            'rejection_reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        if ($proposal->status !== AgentActionProposal::STATUS_PENDING_APPROVAL) {
+            return response()->json([
+                'message' => 'Proposal ini sudah diproses sebelumnya.',
+                'status' => $proposal->status,
+            ], 422);
+        }
+
+        $decision = (string) $validated['decision'];
+        $owner = $request->user();
+
+        if ($decision === 'reject') {
+            $proposal->update([
+                'status' => AgentActionProposal::STATUS_REJECTED,
+                'rejection_reason' => trim((string) ($validated['rejection_reason'] ?? '')) ?: 'Ditolak oleh Pemilik.',
+                'decided_by' => $owner->id,
+                'decided_at' => now(),
+            ]);
+        } else {
+            $proposal->update([
+                'status' => AgentActionProposal::STATUS_EXECUTED,
+                'decided_by' => $owner->id,
+                'decided_at' => now(),
+                'executed_at' => now(),
+            ]);
+        }
+
+        AgentAuditLog::create([
+            'tool_name' => 'owner_proposal_decision',
+            'actor_type' => 'owner',
+            'actor_id' => $owner->id,
+            'tier' => $proposal->tier ?? 2,
+            'status' => $decision === 'reject' ? 'rejected' : 'executed',
+            'input_summary' => ['proposal_code' => $proposal->proposal_code, 'decision' => $decision],
+            'output_summary' => ['status' => $proposal->status, 'title' => $proposal->title],
+            'execution_ms' => 1,
+            'created_at' => now(),
+        ]);
+
+        return response()->json([
+            'id' => $proposal->id,
+            'proposal_code' => $proposal->proposal_code,
+            'status' => $proposal->status,
+        ]);
+    }
+
+    public function renameThread(Request $request, string $threadId): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'min:2', 'max:120'],
+        ]);
+
+        $title = trim(strip_tags((string) $validated['title']));
+
+        OwnerCommandSession::query()
+            ->where('owner_id', $request->user()->id)
+            ->when(
+                $threadId === 'legacy',
+                fn ($q) => $q->whereNull('thread_id'),
+                fn ($q) => $q->where('thread_id', $threadId),
+            )
+            ->update(['thread_title' => $title]);
+
+        return response()->json([
+            'thread_id' => $threadId,
+            'title' => $title,
+        ]);
+    }
+
+    public function deleteThread(Request $request, string $threadId): JsonResponse
+    {
+        OwnerCommandSession::query()
+            ->where('owner_id', $request->user()->id)
+            ->when(
+                $threadId === 'legacy',
+                fn ($q) => $q->whereNull('thread_id'),
+                fn ($q) => $q->where('thread_id', $threadId),
+            )
+            ->delete();
+
+        return response()->json([
+            'deleted' => true,
+            'thread_id' => $threadId,
         ]);
     }
 }

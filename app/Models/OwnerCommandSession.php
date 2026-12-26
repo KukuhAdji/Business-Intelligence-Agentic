@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
     'owner_id',
+    'thread_id',
+    'thread_title',
     'command_text',
     'intent',
     'tool_steps',
