@@ -115,7 +115,7 @@
             </div>
             @if ($latestRun)
                 <span class="font-mono text-xs text-muted-mono">
-                    Run: <strong class="text-ink">{{ $latestRun->run_code }}</strong> &middot; WAPE {{ number_format((float) $latestRun->wape * 100, 1) }}%
+                    <strong class="text-ink">{{ $latestRun->model_used }}</strong> &middot; {{ $latestRun->run_code }} &middot; WAPE {{ number_format((float) $latestRun->wape * 100, 2) }}%
                 </span>
             @endif
         </div>

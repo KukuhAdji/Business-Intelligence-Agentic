@@ -246,7 +246,7 @@
                     $isOnline = ($aiHealth['status'] ?? 'offline') === 'online';
                 @endphp
                 <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border {{ $isOnline ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]' : 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]' }}"
-                      title="{{ $aiHealth['message'] ?? '' }}">
+                      title="{{ ($aiHealth['model'] ?? 'N-HiTS').' · '.($aiHealth['message'] ?? '') }}">
                     <span class="w-2 h-2 rounded-full {{ $isOnline ? 'bg-[#065F46]' : 'bg-[#92400E]' }}"></span>
                     <span>{{ $isOnline ? 'AI Aktif' : 'Gangguan Koneksi AI' }}</span>
                 </span>

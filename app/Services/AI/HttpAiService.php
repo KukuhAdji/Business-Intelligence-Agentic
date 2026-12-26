@@ -111,7 +111,7 @@ class HttpAiService implements AiServiceInterface
                 'mape' => $latest?->mape,
                 'confidence_status' => $latest?->confidence_status ?? 'low_confidence',
                 'alerts_created' => 0,
-                'orders_dispatched' => 0,
+                'orders_auto_dispatched' => 0,
             ];
         }, timeoutOverride: $this->forecastTimeoutSeconds);
     }

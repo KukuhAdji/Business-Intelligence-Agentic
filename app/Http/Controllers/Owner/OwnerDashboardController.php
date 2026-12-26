@@ -27,6 +27,7 @@ class OwnerDashboardController extends Controller
             $revenueForecasts30d = ForecastResult::query()
                 ->where('forecast_run_id', $latestRun->id)
                 ->where('target_type', 'revenue')
+                ->whereNull('target_id')
                 ->orderBy('forecast_date')
                 ->limit(30)
                 ->get();
@@ -35,11 +36,20 @@ class OwnerDashboardController extends Controller
         $projectedRevenue30d = (float) $revenueForecasts30d->sum('q50');
         $projectedRevenueQ90 = (float) $revenueForecasts30d->sum('q90');
 
-        // Last 30 days actual revenue + gross margin based on menu COGS.
-        $last30Start = now()->subDays(29)->startOfDay();
+        // Anchor 30d & 14d actual history cleanly to the day before first forecast date (zero date overlap / Rp 0 cliff).
+        $latestSaleAt = SalesTransaction::query()->max('sold_at');
+        if ($revenueForecasts30d->isNotEmpty()) {
+            $historyEnd = Carbon::parse($revenueForecasts30d->first()->forecast_date)->subDay()->endOfDay();
+        } elseif ($latestSaleAt) {
+            $historyEnd = Carbon::parse($latestSaleAt)->endOfDay();
+        } else {
+            $historyEnd = now()->endOfDay();
+        }
+
+        $last30Start = $historyEnd->copy()->subDays(29)->startOfDay();
         $recentSales = SalesTransaction::query()
             ->with('menuItem:id,cogs_idr')
-            ->where('sold_at', '>=', $last30Start)
+            ->whereBetween('sold_at', [$last30Start, $historyEnd])
             ->get(['menu_item_id', 'quantity', 'total_idr', 'sold_at']);
 
         $actualRevenue30d = (float) $recentSales->sum('total_idr');
@@ -54,8 +64,8 @@ class OwnerDashboardController extends Controller
             ? round((($projectedRevenue30d - $actualRevenue30d) / $actualRevenue30d) * 100, 1)
             : null;
 
-        // Chart payload: last 14 days actual + next 30 days N-HiTS quantiles.
-        $historyStart = now()->subDays(13)->startOfDay();
+        // Chart payload: 14 days actual ending strictly before forecast start + 30 days N-HiTS quantiles.
+        $historyStart = $historyEnd->copy()->subDays(13)->startOfDay();
         $salesByDate = $recentSales
             ->filter(fn (SalesTransaction $tx): bool => Carbon::parse($tx->sold_at)->gte($historyStart))
             ->groupBy(fn (SalesTransaction $tx): string => Carbon::parse($tx->sold_at)->toDateString())
@@ -64,7 +74,7 @@ class OwnerDashboardController extends Controller
         $historicalLabels = [];
         $historicalValues = [];
         for ($i = 13; $i >= 0; $i--) {
-            $date = now()->subDays($i)->toDateString();
+            $date = $historyEnd->copy()->subDays($i)->toDateString();
             $historicalLabels[] = Carbon::parse($date)->translatedFormat('d M');
             $historicalValues[] = (float) ($salesByDate[$date] ?? 0);
         }

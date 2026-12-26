@@ -12,6 +12,7 @@ use App\Models\StockAlert;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Throwable;
 
@@ -73,21 +74,46 @@ class ManagerForecastController extends Controller
                 ->get();
         }
 
-        // Historical 14-day line for revenue view so actual seamlessly connects to N-HiTS 30d forecast.
+        // Anchor 14-day historical window strictly to the day before first forecast date
+        // so actual and N-HiTS forecast connect seamlessly with zero date overlap or Rp 0 cliff.
+        $latestSaleAt = SalesTransaction::query()->max('sold_at');
+        if ($results->isNotEmpty()) {
+            $historyEnd = Carbon::parse($results->first()->forecast_date)->subDay()->endOfDay();
+        } elseif ($latestSaleAt) {
+            $historyEnd = Carbon::parse($latestSaleAt)->endOfDay();
+        } else {
+            $historyEnd = now()->endOfDay();
+        }
+        $historyStart = $historyEnd->copy()->subDays(13)->startOfDay();
+
         $historicalLabels = [];
         $historicalValues = [];
+
         if ($targetType === 'revenue') {
-            $historyStart = now()->subDays(13)->startOfDay();
             $salesByDate = SalesTransaction::query()
-                ->where('sold_at', '>=', $historyStart)
+                ->whereBetween('sold_at', [$historyStart, $historyEnd])
                 ->get(['sold_at', 'total_idr'])
                 ->groupBy(fn (SalesTransaction $tx): string => Carbon::parse($tx->sold_at)->toDateString())
                 ->map(fn ($group): float => (float) $group->sum('total_idr'));
 
             for ($i = 13; $i >= 0; $i--) {
-                $date = now()->subDays($i)->toDateString();
+                $date = $historyEnd->copy()->subDays($i)->toDateString();
                 $historicalLabels[] = Carbon::parse($date)->translatedFormat('d M');
                 $historicalValues[] = (float) ($salesByDate[$date] ?? 0);
+            }
+        } elseif ($selectedIngredient !== null) {
+            $bomUsageByDate = DB::table('sales_transactions as st')
+                ->join('recipe_bom as rb', 'rb.menu_item_id', '=', 'st.menu_item_id')
+                ->where('rb.ingredient_id', $selectedIngredient->id)
+                ->whereBetween('st.sold_at', [$historyStart, $historyEnd])
+                ->get(['st.sold_at', 'st.quantity', 'rb.quantity_required'])
+                ->groupBy(fn ($row): string => Carbon::parse($row->sold_at)->toDateString())
+                ->map(fn ($group): float => (float) $group->sum(fn ($r): float => (float) $r->quantity * (float) $r->quantity_required));
+
+            for ($i = 13; $i >= 0; $i--) {
+                $date = $historyEnd->copy()->subDays($i)->toDateString();
+                $historicalLabels[] = Carbon::parse($date)->translatedFormat('d M');
+                $historicalValues[] = round((float) ($bomUsageByDate[$date] ?? 0), 3);
             }
         }
 
@@ -95,13 +121,18 @@ class ManagerForecastController extends Controller
         $fcCount = count($forecastLabels);
         $histCount = count($historicalLabels);
 
+        $ropSuggestedLine = $selectedIngredient && $results->isNotEmpty()
+            ? (float) ($results->first()->rop_suggested ?? $selectedIngredient->reorder_point)
+            : ($selectedIngredient ? (float) $selectedIngredient->reorder_point : null);
+
         $chartPayload = [
             'labels' => array_merge($historicalLabels, $forecastLabels),
             'historical' => array_merge($historicalValues, array_fill(0, $fcCount, null)),
             'q10' => array_merge(array_fill(0, $histCount, null), $results->map(fn (ForecastResult $r): float => (float) $r->q10)->values()->all()),
             'q50' => array_merge(array_fill(0, $histCount, null), $results->map(fn (ForecastResult $r): float => (float) $r->q50)->values()->all()),
             'q90' => array_merge(array_fill(0, $histCount, null), $results->map(fn (ForecastResult $r): float => (float) $r->q90)->values()->all()),
-            'rop_line' => $selectedIngredient ? (float) $selectedIngredient->reorder_point : null,
+            'rop_line' => $ropSuggestedLine,
+            'current_rop' => $selectedIngredient ? (float) $selectedIngredient->reorder_point : null,
         ];
 
         $ingredientComparisons = collect();
@@ -124,16 +155,32 @@ class ManagerForecastController extends Controller
             $ingredientComparisons = $ingredients
                 ->filter(fn (Ingredient $ing): bool => $ingResults->has($ing->id))
                 ->map(function (Ingredient $ing) use ($ingResults, $horizon, $alertsByIngredient): array {
-                    $rows = $ingResults->get($ing->id)->take($horizon);
+                    $rows = $ingResults->get($ing->id)->take($horizon)->values();
                     $totalQ50 = (float) $rows->sum('q50');
                     $totalQ90 = (float) $rows->sum('q90');
                     $avgDaily = (float) $rows->avg('q50');
                     $ropSuggested = $rows->max('rop_suggested');
                     $hasLowConfidence = $rows->contains('confidence_status', 'low_confidence');
+                    $hasMedConfidence = $rows->contains('confidence_status', 'medium_confidence');
+                    $confStatus = $hasLowConfidence
+                        ? 'low_confidence'
+                        : ($hasMedConfidence ? 'medium_confidence' : ($rows->first()?->confidence_status ?? 'high_confidence'));
 
-                    $daysRemaining = $avgDaily > 0 ? round((float) $ing->current_stock / $avgDaily, 1) : null;
-                    $stockoutDate = $daysRemaining !== null ? now()->addDays((int) floor($daysRemaining)) : null;
-                    $deficit = max(0.0, $totalQ50 - (float) $ing->current_stock);
+                    // Cumulative q50 stockout projection matching Supply Chain Agent exactly.
+                    $currentStock = (float) $ing->current_stock;
+                    $cum = 0.0;
+                    $stockoutDate = null;
+                    $daysRemaining = null;
+                    foreach ($rows as $idx => $r) {
+                        $cum += (float) $r->q50;
+                        if ($cum >= $currentStock) {
+                            $stockoutDate = Carbon::parse($r->forecast_date);
+                            $daysRemaining = $idx + 1;
+                            break;
+                        }
+                    }
+
+                    $deficit = max(0.0, $totalQ50 - $currentStock);
 
                     return [
                         'ingredient' => $ing,
@@ -142,7 +189,7 @@ class ManagerForecastController extends Controller
                         'total_q90' => $totalQ90,
                         'deficit_qty' => $deficit,
                         'rop_suggested' => $ropSuggested !== null ? (float) $ropSuggested : null,
-                        'confidence_status' => $hasLowConfidence ? 'low_confidence' : ($rows->first()?->confidence_status ?? 'high_confidence'),
+                        'confidence_status' => $confStatus,
                         'days_until_stockout' => $daysRemaining,
                         'projected_stockout_date' => $stockoutDate,
                         'alert' => $alertsByIngredient->get($ing->id),
@@ -160,8 +207,14 @@ class ManagerForecastController extends Controller
                 ->get()
             : collect();
 
-        $hasLowConfidenceInView = ($activeRun?->confidence_status === 'low_confidence')
-            || $results->contains('confidence_status', 'low_confidence');
+        $viewConfidenceStatus = 'high_confidence';
+        if (($activeRun?->confidence_status === 'low_confidence' && $targetType === 'revenue') || $results->contains('confidence_status', 'low_confidence')) {
+            $viewConfidenceStatus = 'low_confidence';
+        } elseif (($activeRun?->confidence_status === 'medium_confidence' && $targetType === 'revenue') || $results->contains('confidence_status', 'medium_confidence')) {
+            $viewConfidenceStatus = 'medium_confidence';
+        }
+
+        $hasLowConfidenceInView = $viewConfidenceStatus === 'low_confidence';
 
         return view('manager.forecasts', [
             'horizon' => $horizon,
@@ -175,6 +228,7 @@ class ManagerForecastController extends Controller
             'activeAlerts' => $activeAlerts,
             'chartPayload' => $chartPayload,
             'hasLowConfidenceInView' => $hasLowConfidenceInView,
+            'viewConfidenceStatus' => $viewConfidenceStatus,
         ]);
     }
 
@@ -205,17 +259,21 @@ class ManagerForecastController extends Controller
         }
 
         $runCode = (string) ($response['run_code'] ?? 'N-HiTS');
+        $modelUsed = (string) ($response['model_used'] ?? 'N-HiTS Ensemble');
         $alertsCreated = (int) ($response['alerts_created'] ?? 0);
+        $alertsUpdated = (int) ($response['alerts_updated'] ?? 0);
         $ordersDispatched = (int) ($response['orders_auto_dispatched'] ?? 0);
 
-        $msg = "Analisa N-HiTS {$horizonDays} hari ({$runCode}) selesai. ";
+        $msg = "Analisa {$modelUsed} {$horizonDays} hari ({$runCode}) selesai. ";
         if ($alertsCreated > 0) {
-            $msg .= "{$alertsCreated} peringatan stok bulan depan dikirim ke Pemilik";
+            $msg .= "{$alertsCreated} peringatan stok baru dikirim ke Pemilik";
             if ($ordersDispatched > 0) {
-                $msg .= " dan {$ordersDispatched} PO rutin langsung dikirim AI ke mitra pemasok.";
+                $msg .= " ({$ordersDispatched} PO rutin langsung dikirim AI ke mitra pemasok).";
             } else {
                 $msg .= ' untuk ditindaklanjuti.';
             }
+        } elseif ($alertsUpdated > 0) {
+            $msg .= "{$alertsUpdated} peringatan stok aktif diperbarui sesuai proyeksi N-HiTS terbaru tanpa membuat duplikat PO.";
         } else {
             $msg .= 'Seluruh stok bahan baku mencukupi proyeksi periode ini.';
         }

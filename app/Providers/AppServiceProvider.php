@@ -26,13 +26,15 @@ class AppServiceProvider extends ServiceProvider
                 try {
                     $result = app(AiServiceInterface::class)->healthCheck();
                     $connected = (bool) ($result['ai_connected'] ?? false);
+                    $healthy = $connected && ((string) ($result['status'] ?? 'healthy') === 'healthy');
 
                     return [
                         'ai_connected' => $connected,
-                        'status' => $connected ? 'online' : 'offline',
-                        'model' => (string) ($result['nhits_model'] ?? 'N-HiTS 30D'),
+                        'status' => $healthy ? 'online' : 'offline',
+                        'nhits_artifact_loaded' => (bool) ($result['nhits_artifact_loaded'] ?? false),
+                        'model' => (string) ($result['nhits_model'] ?? 'N-HiTS Ensemble'),
                         'llm_provider' => (string) ($result['llm_provider'] ?? 'FastAPI'),
-                        'message' => (string) ($result['message'] ?? ($connected ? 'Layanan AI FastAPI aktif.' : 'Gangguan koneksi layanan AI FastAPI.')),
+                        'message' => (string) ($result['message'] ?? ($healthy ? 'Layanan AI FastAPI aktif.' : 'Gangguan koneksi layanan AI FastAPI.')),
                     ];
                 } catch (Throwable) {
                     return [

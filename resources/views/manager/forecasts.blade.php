@@ -100,13 +100,17 @@
             <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-4 shadow-xs">
                 <p class="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-mono">Forecast Reliability Gate</p>
                 <div class="mt-2">
-                    @if ($hasLowConfidenceInView)
+                    @if (($viewConfidenceStatus ?? ($hasLowConfidenceInView ? 'low_confidence' : 'high_confidence')) === 'low_confidence')
                         <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold bg-[#FFF1F2] text-[#9F1239] border border-[#FECDD3]">
                             Keyakinan Rendah (Wajib Review Owner)
                         </span>
+                    @elseif (($viewConfidenceStatus ?? 'high_confidence') === 'medium_confidence')
+                        <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
+                            Keyakinan Menengah (Pantau Volatilitas)
+                        </span>
                     @else
                         <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
-                            Keyakinan Terverifikasi
+                            Keyakinan Tinggi (Terverifikasi)
                         </span>
                     @endif
                 </div>
@@ -281,6 +285,10 @@
                                     <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FFF1F2] text-[#9F1239] border border-[#FECDD3]">
                                         Low Confidence Gate
                                     </span>
+                                @elseif ($row['confidence_status'] === 'medium_confidence' && ! $isDeficit)
+                                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
+                                        Medium Confidence
+                                    </span>
                                 @elseif ($isDeficit)
                                     <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
                                         Defisit Bulan Depan
@@ -319,9 +327,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const unitLabel = @json($selectedIngredient?->unit ?? 'Rp');
 
     const datasets = [];
-    if (isRevenue) {
+    if (Array.isArray(payload.historical) && payload.historical.some((v) => v !== null)) {
         datasets.push({
-            label: 'Aktual Historis (Rp)',
+            label: isRevenue ? 'Aktual Historis (Rp)' : `Konsumsi Aktual 14 Hr (${unitLabel})`,
             data: payload.historical,
             borderColor: '#241A15',
             backgroundColor: '#241A15',
@@ -370,6 +378,19 @@ document.addEventListener('DOMContentLoaded', () => {
             spanGaps: false,
         }
     );
+
+    if (!isRevenue && payload.rop_line !== null && payload.rop_line !== undefined) {
+        datasets.push({
+            label: `Ambang ROP Saran AI (${Math.round(payload.rop_line).toLocaleString('id-ID')} ${unitLabel})`,
+            data: payload.labels.map(() => payload.rop_line),
+            borderColor: '#D97706',
+            backgroundColor: '#D97706',
+            borderWidth: 1.8,
+            borderDash: [8, 4],
+            pointRadius: 0,
+            fill: false,
+        });
+    }
 
     new window.Chart(ctx, {
         type: 'line',
