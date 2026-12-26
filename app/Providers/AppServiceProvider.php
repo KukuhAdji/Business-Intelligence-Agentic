@@ -6,7 +6,6 @@ use App\Contracts\AiServiceInterface;
 use App\Models\AppNotification;
 use App\Models\StockAlert;
 use App\Services\AI\HttpAiService;
-use App\Services\AI\NvidiaAgenticAiService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\View;
@@ -17,13 +16,7 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        $this->app->singleton(AiServiceInterface::class, function ($app): AiServiceInterface {
-            $driver = strtolower((string) config('services.ai.driver', 'nvidia'));
-
-            return $driver === 'fastapi'
-                ? $app->make(HttpAiService::class)
-                : $app->make(NvidiaAgenticAiService::class);
-        });
+        $this->app->singleton(AiServiceInterface::class, fn ($app) => $app->make(HttpAiService::class));
     }
 
     public function boot(): void

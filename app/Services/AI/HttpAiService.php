@@ -18,6 +18,8 @@ class HttpAiService implements AiServiceInterface
 
     private readonly int $timeoutSeconds;
 
+    private readonly int $commandTimeoutSeconds;
+
     private readonly int $forecastTimeoutSeconds;
 
     public function __construct()
@@ -25,6 +27,7 @@ class HttpAiService implements AiServiceInterface
         $this->baseUrl = rtrim((string) config('services.ai.base_url', 'http://127.0.0.1:8001'), '/');
         $this->token = (string) config('services.ai.token', '');
         $this->timeoutSeconds = max(3, min(60, (int) config('services.ai.timeout', 20)));
+        $this->commandTimeoutSeconds = max(30, min(300, (int) config('services.ai.command_timeout', 100)));
         $this->forecastTimeoutSeconds = max(15, min(300, (int) config('services.ai.forecast_timeout', 120)));
     }
 
@@ -153,7 +156,7 @@ class HttpAiService implements AiServiceInterface
             'tool_steps' => ['Menghubungi layanan Executive Command Agent FastAPI (gagal terhubung)'],
             'reply_text' => 'Layanan AI FastAPI sedang tidak terhubung sehingga perintah eksekutif belum dapat dieksekusi oleh agen. Periksa koneksi FastAPI lalu coba lagi.',
             'execution_result' => null,
-        ], timeoutOverride: max(30, $this->timeoutSeconds));
+        ], timeoutOverride: max($this->commandTimeoutSeconds, $this->timeoutSeconds));
     }
 
     public function resumeProposalDecision(

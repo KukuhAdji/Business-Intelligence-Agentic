@@ -6,12 +6,12 @@ use App\Contracts\AiServiceInterface;
 use App\Http\Controllers\Controller;
 use App\Models\AgentActionProposal;
 use App\Models\AgentAuditLog;
+use App\Models\AgentMemory;
 use App\Models\BusinessRule;
 use App\Models\OwnerCommandSession;
 use App\Models\PartnershipInquiry;
 use App\Models\StockAlert;
 use App\Models\SupplierOrder;
-use App\Services\AI\NvidiaAgenticAiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -177,12 +177,14 @@ class OwnerCommandController extends Controller
             'owner_email' => $owner->email,
             'thread_id' => $threadId,
             'history' => $historyMessages,
+            'generate_title' => $existingTitle === null,
         ]);
 
         $threadTitle = $existingTitle;
         if ($threadTitle === null) {
-            $threadTitle = $this->aiService instanceof NvidiaAgenticAiService
-                ? $this->aiService->generateThreadTitle($commandText)
+            $aiTitle = trim((string) ($response['thread_title'] ?? ''));
+            $threadTitle = $aiTitle !== ''
+                ? Str::limit($aiTitle, 120, '')
                 : Str::limit($commandText, 48, '...');
         }
 
@@ -251,13 +253,27 @@ class OwnerCommandController extends Controller
 
         $decision = (string) $validated['decision'];
         $owner = $request->user();
+        $rejectionReason = null;
 
         if ($decision === 'reject') {
+            $rejectionReason = trim((string) ($validated['rejection_reason'] ?? '')) ?: 'Ditolak oleh Pemilik.';
             $proposal->update([
                 'status' => AgentActionProposal::STATUS_REJECTED,
-                'rejection_reason' => trim((string) ($validated['rejection_reason'] ?? '')) ?: 'Ditolak oleh Pemilik.',
+                'rejection_reason' => $rejectionReason,
                 'decided_by' => $owner->id,
                 'decided_at' => now(),
+            ]);
+
+            AgentMemory::create([
+                'category' => 'rejection_reason',
+                'reference_type' => AgentActionProposal::class,
+                'reference_id' => $proposal->id,
+                'content' => $rejectionReason,
+                'metadata' => [
+                    'proposal_code' => $proposal->proposal_code,
+                    'proposal_type' => $proposal->proposal_type,
+                ],
+                'created_by' => $owner->id,
             ]);
         } else {
             $proposal->update([
@@ -268,12 +284,22 @@ class OwnerCommandController extends Controller
             ]);
         }
 
+        if ($proposal->ai_proposal_ref) {
+            $this->aiService->resumeProposalDecision(
+                aiProposalRef: $proposal->ai_proposal_ref,
+                decision: $decision,
+                editedPayload: null,
+                rejectionReason: $rejectionReason,
+                decidedByUserId: $owner->id,
+            );
+        }
+
         AgentAuditLog::create([
             'tool_name' => 'owner_proposal_decision',
-            'actor_type' => 'owner',
+            'actor_type' => 'user',
             'actor_id' => $owner->id,
             'tier' => $proposal->tier ?? 2,
-            'status' => $decision === 'reject' ? 'rejected' : 'executed',
+            'status' => 'success',
             'input_summary' => ['proposal_code' => $proposal->proposal_code, 'decision' => $decision],
             'output_summary' => ['status' => $proposal->status, 'title' => $proposal->title],
             'execution_ms' => 1,

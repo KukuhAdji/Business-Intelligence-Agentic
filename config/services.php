@@ -36,29 +36,12 @@ return [
     ],
 
     'ai' => [
-        'driver' => env('AI_DRIVER', 'nvidia'),
         'base_url' => env('AI_SERVICE_URL', env('AI_BASE_URL', 'http://127.0.0.1:8001')),
         'token' => env('AI_SERVICE_TOKEN', ''),
         'timeout' => (int) env('AI_TIMEOUT', 20),
+        'command_timeout' => (int) env('AI_COMMAND_TIMEOUT', 100),
         'forecast_timeout' => (int) env('AI_FORECAST_TIMEOUT', 120),
         'webhook_secret' => env('AI_WEBHOOK_SECRET', ''),
-    ],
-
-    'nvidia' => [
-        'base_url' => env('NVIDIA_BASE_URL', 'https://integrate.api.nvidia.com/v1'),
-        'api_key' => env('NVIDIA_API_KEY', ''),
-        'model' => env('NVIDIA_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b'),
-        'fallback_models' => array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) env('NVIDIA_FALLBACK_MODELS', 'nvidia/nemotron-3.5-lightning-30b-a3b'))
-        ))),
-        'temperature' => (float) env('NVIDIA_TEMPERATURE', 1.0),
-        'top_p' => (float) env('NVIDIA_TOP_P', 0.95),
-        'max_tokens' => (int) env('NVIDIA_MAX_TOKENS', 16384),
-        'context_window' => (int) env('NVIDIA_CONTEXT_WINDOW', 262144),
-        'compact_threshold_pct' => (int) env('NVIDIA_COMPACT_THRESHOLD_PCT', 78),
-        'enable_thinking' => filter_var(env('NVIDIA_ENABLE_THINKING', true), FILTER_VALIDATE_BOOL),
-        'timeout' => (int) env('NVIDIA_TIMEOUT', 90),
     ],
 
     'google' => [
