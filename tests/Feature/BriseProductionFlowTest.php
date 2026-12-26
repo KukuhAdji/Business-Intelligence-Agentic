@@ -625,35 +625,111 @@ class BriseProductionFlowTest extends TestCase
     {
         Storage::fake('public');
 
-        // 1. Visitor submits partnership form WITHOUT login -> recorded as pending Owner confirmation, NO approval email sent yet.
-        $pdf = UploadedFile::fake()->create('proposal-unesa.pdf', 120, 'application/pdf');
+        // 1. Visitor submits business sponsorship proposal WITHOUT login -> recorded as pending Owner confirmation, NO approval email sent yet.
+        $pdf = UploadedFile::fake()->create('proposal-sponsor.pdf', 120, 'application/pdf');
         $this->post(route('customer.partnership.store'), [
-            'organization_name' => 'Himpunan Mahasiswa UNESA',
+            'organization_name' => 'PT Nusantara Roastery',
             'contact_name' => 'Kukuh Adji',
             'contact_email' => 'kukuh.23103@mhs.unesa.ac.id',
             'contact_phone' => '081355551111',
-            'event_title' => 'Workshop Desain Kopi & Branding',
-            'event_type' => 'workshop',
+            'company_profile_url' => 'https://nusantararoastery.co.id',
+            'event_title' => 'Sponsorship Program Musik & Co-Branding 2027',
+            'event_type' => PartnershipInquiry::TYPE_SPONSORSHIP,
+            'partnership_duration' => '6 bulan',
             'requested_date' => now()->addDays(6)->toDateString(),
-            'guests_estimate' => 22,
-            'budget_idr' => 3200000,
-            'space_needs' => 'VIP Room',
-            'description' => 'Acara workshop desain dan diskusi komunitas mahasiswa dengan paket kopi.',
+            'budget_idr' => 15000000,
+            'revenue_share_scheme' => 'Co-branding & aktivasi booth bulanan',
+            'sponsorship_tier' => 'Gold Sponsor',
+            'brand_benefit' => 'Logo di kemasan cup & media sosial',
+            'target_audience' => 'Mahasiswa dan pekerja kreatif Jember',
+            'description' => 'Penawaran sponsorship dana dan produk kopi premium selama 6 bulan penuh bersama BRISE Jember.',
             'proposal_file' => $pdf,
         ])->assertRedirect(route('customer.partnership'));
 
         $inquiry = PartnershipInquiry::firstOrFail();
         $this->assertSame(PartnershipInquiry::STATUS_PENDING_DECISION, $inquiry->status);
+        $this->assertSame(PartnershipInquiry::TYPE_SPONSORSHIP, $inquiry->event_type);
+        $this->assertSame('Sponsorship', $inquiry->partnershipTypeLabel());
         $this->assertSame('kukuh.23103@mhs.unesa.ac.id', $inquiry->contact_email);
+        $this->assertSame('Gold Sponsor', $inquiry->businessDetails()['sponsorship_tier'] ?? null);
+        $this->assertSame('https://nusantararoastery.co.id', $inquiry->businessParam('company_profile_url'));
         Storage::disk('public')->assertExists($inquiry->proposal_pdf_path);
         Mail::assertNotSent(PartnershipApprovalMail::class);
+
+        // 1b. Old event-booking type must be rejected by business partnership validation.
+        $this->post(route('customer.partnership.store'), [
+            'organization_name' => 'Komunitas Lama',
+            'contact_name' => 'Tester',
+            'contact_email' => 'tester@example.com',
+            'contact_phone' => '081200009999',
+            'event_title' => 'Acara Nonton Bareng',
+            'event_type' => 'community_screening',
+            'description' => 'Ini seharusnya menggunakan halaman booking tempat, bukan pengajuan kerja sama bisnis.',
+        ])->assertSessionHasErrors(['event_type']);
+
+        // 1c. Supplier, Investor, and Open Tenant submissions must work cleanly and enforce category-specific required fields.
+        $this->post(route('customer.partnership.store'), [
+            'organization_name' => 'CV Kopi Ijen',
+            'contact_name' => 'Budi',
+            'contact_email' => 'supplier@example.com',
+            'contact_phone' => '081211112222',
+            'event_title' => 'Pasokan Biji Kopi Arabika',
+            'event_type' => PartnershipInquiry::TYPE_SUPPLIER,
+            'description' => 'Penawaran pasokan biji kopi arabika Ijen langsung dari roastery.',
+        ])->assertSessionHasErrors(['supply_category']);
+
+        $this->post(route('customer.partnership.store'), [
+            'organization_name' => 'CV Kopi Ijen',
+            'contact_name' => 'Budi',
+            'contact_email' => 'supplier@example.com',
+            'contact_phone' => '081211112222',
+            'event_title' => 'Pasokan Biji Kopi Arabika',
+            'event_type' => PartnershipInquiry::TYPE_SUPPLIER,
+            'supply_category' => 'Biji Kopi Arabika',
+            'unit_price_range' => 'Rp 145.000 / kg',
+            'moq_and_capacity' => 'MOQ 20 kg, maks 250 kg/bulan',
+            'lead_time_days' => 2,
+            'budget_idr' => 12000000,
+            'description' => 'Penawaran pasokan biji kopi arabika Ijen langsung dari roastery dengan pengiriman rutin mingguan.',
+        ])->assertRedirect(route('customer.partnership'));
+
+        $supplierInquiry = PartnershipInquiry::where('event_type', PartnershipInquiry::TYPE_SUPPLIER)->firstOrFail();
+        $this->assertSame('Biji Kopi Arabika', $supplierInquiry->businessDetails()['supply_category']);
+        $this->assertSame(2, $supplierInquiry->businessDetails()['lead_time_days']);
+
+        $this->post(route('customer.partnership.store'), [
+            'organization_name' => 'Jember Capital',
+            'contact_name' => 'Siti',
+            'contact_email' => 'investor@example.com',
+            'contact_phone' => '081233334444',
+            'event_title' => 'Investasi Ekspansi Cabang Kedua',
+            'event_type' => PartnershipInquiry::TYPE_INVESTOR,
+            'investment_scheme' => 'Bagi hasil 60:40',
+            'expected_roi' => '15% per tahun',
+            'budget_idr' => 250000000,
+            'description' => 'Minat pendanaan ekspansi gerai kedua BRISE di kawasan kampus Jember.',
+        ])->assertRedirect(route('customer.partnership'));
+
+        $this->post(route('customer.partnership.store'), [
+            'organization_name' => 'Manis Bakery',
+            'contact_name' => 'Rina',
+            'contact_email' => 'tenant@example.com',
+            'contact_phone' => '081255556666',
+            'event_title' => 'Open Tenant Dessert Booth',
+            'event_type' => PartnershipInquiry::TYPE_OPEN_TENANT,
+            'tenant_product_type' => 'Artisanal Dessert & Pastry',
+            'booth_size_needs' => '2x2 m outdoor, listrik 900W',
+            'operational_hours' => '15.00 - 22.00 WIB',
+            'budget_idr' => 2500000,
+            'description' => 'Pengajuan pembukaan booth dessert di area outdoor BRISE Jember.',
+        ])->assertRedirect(route('customer.partnership'));
 
         // Manager cannot approve partnership (Owner-only Tier 3 hard-gate).
         $this->actingAs($this->manager)
             ->post(route('owner.decisions.partnership', $inquiry), ['decision' => 'approve'])
             ->assertForbidden();
 
-        // 2. Owner approves partnership & prepares VIP room -> status becomes approved_awaiting_confirmation (48h) & SMTP email sent!
+        // 2. Owner approves business partnership WITH optional meeting/tenant room hold -> status becomes approved_awaiting_confirmation (48h) & SMTP email sent!
         $this->actingAs($this->owner)
             ->post(route('owner.decisions.partnership', $inquiry), [
                 'decision' => 'approve',
@@ -667,6 +743,16 @@ class BriseProductionFlowTest extends TestCase
         $inquiry->refresh();
         $this->assertSame(PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION, $inquiry->status);
         $this->assertTrue($inquiry->confirmation_expires_at->between(now()->addHours(47), now()->addHours(49)));
+
+        // 2b. Owner can also approve Supplier proposal WITHOUT locking any room.
+        $this->actingAs($this->owner)
+            ->post(route('owner.decisions.partnership', $supplierInquiry), [
+                'decision' => 'approve',
+                'lock_room' => 0,
+            ])
+            ->assertRedirect(route('owner.decisions.index'));
+        $this->assertSame(PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION, $supplierInquiry->fresh()->status);
+        $this->assertArrayNotHasKey('locked_booking_code', $supplierInquiry->fresh()->extracted_params ?? []);
 
         $heldCode = $inquiry->extracted_params['locked_booking_code'] ?? null;
         $this->assertNotNull($heldCode);
@@ -698,15 +784,14 @@ class BriseProductionFlowTest extends TestCase
         // 4. Test 2x24h expiration: overdue unconfirmed partnership becomes expired and releases held room!
         $overdueInquiry = PartnershipInquiry::create([
             'inquiry_code' => 'PRT-OVERDUE-01',
-            'organization_name' => 'Komunitas Kedaluwarsa',
+            'organization_name' => 'Tenant Kedaluwarsa',
             'contact_name' => 'Tester',
             'contact_email' => 'kukuh.23103@mhs.unesa.ac.id',
             'contact_phone' => '081200000011',
-            'event_title' => 'Acara Tidak Dikonfirmasi',
-            'event_type' => 'workshop',
+            'event_title' => 'Tenant Tidak Dikonfirmasi',
+            'event_type' => PartnershipInquiry::TYPE_OPEN_TENANT,
             'requested_date' => now()->addDays(9)->toDateString(),
-            'guests_estimate' => 15,
-            'description' => 'Pengujian batas waktu 2x24 jam kerja sama.',
+            'description' => 'Pengujian batas waktu 2x24 jam kerja sama bisnis.',
             'status' => PartnershipInquiry::STATUS_PENDING_DECISION,
         ]);
 

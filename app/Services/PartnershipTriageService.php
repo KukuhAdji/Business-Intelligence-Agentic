@@ -140,11 +140,16 @@ class PartnershipTriageService
         $contactName = $this->sanitizeText((string) ($validated['contact_name'] ?? ''), 100);
         $contactEmail = strtolower($this->sanitizeText((string) ($validated['contact_email'] ?? ''), 120));
         $contactPhone = $this->sanitizeText((string) ($validated['contact_phone'] ?? ''), 40);
+        $companyProfileUrl = $this->sanitizeText((string) ($validated['company_profile_url'] ?? ''), 255);
         $eventTitle = $this->sanitizeText((string) ($validated['event_title'] ?? ''), 180);
-        $eventType = $this->sanitizeText((string) ($validated['event_type'] ?? 'community_event'), 64);
+        $eventType = $this->sanitizeText((string) ($validated['event_type'] ?? PartnershipInquiry::TYPE_SPONSORSHIP), 64);
+        $partnershipDuration = $this->sanitizeText((string) ($validated['partnership_duration'] ?? ''), 120);
         $description = $this->sanitizeText((string) ($validated['description'] ?? ''), 4000);
         $spaceNeeds = $this->sanitizeText((string) ($validated['space_needs'] ?? ''), 255);
         $revenueShareScheme = $this->sanitizeText((string) ($validated['revenue_share_scheme'] ?? ''), 255);
+
+        $businessDetails = $this->extractBusinessDetails($eventType, $validated);
+        $typeLabel = PartnershipInquiry::PARTNERSHIP_TYPES[$eventType]['label'] ?? ucfirst(str_replace('_', ' ', $eventType));
 
         $attachmentMeta = null;
         $proposalPdfPath = null;
@@ -174,6 +179,16 @@ class PartnershipTriageService
             $combinedDescription = trim($combinedDescription."\n\n[Ringkasan Berkas Proposal]\n".$extractedFileText);
         }
 
+        $extractedParams = array_filter([
+            'partnership_type_label' => $typeLabel,
+            'company_profile_url' => $companyProfileUrl !== '' ? $companyProfileUrl : null,
+            'partnership_duration' => $partnershipDuration !== '' ? $partnershipDuration : null,
+            'space_needs' => $spaceNeeds !== '' ? $spaceNeeds : null,
+            'revenue_share_scheme' => $revenueShareScheme !== '' ? $revenueShareScheme : null,
+            'business_details' => $businessDetails !== [] ? $businessDetails : null,
+            'attachment' => $attachmentMeta,
+        ], fn ($v) => $v !== null);
+
         $inquiry = PartnershipInquiry::create([
             'inquiry_code' => $this->generateInquiryCode(),
             'user_id' => null,
@@ -182,28 +197,31 @@ class PartnershipTriageService
             'contact_email' => $contactEmail !== '' ? $contactEmail : null,
             'contact_phone' => $contactPhone,
             'event_title' => $eventTitle,
-            'event_type' => $eventType !== '' ? $eventType : 'community_event',
-            'description' => $combinedDescription !== '' ? $combinedDescription : 'Pengajuan proposal kerja sama melalui portal publik.',
-            'requested_date' => $validated['requested_date'] ?? null,
-            'guests_estimate' => isset($validated['guests_estimate']) ? (int) $validated['guests_estimate'] : null,
-            'budget_idr' => isset($validated['budget_idr']) ? (int) $validated['budget_idr'] : null,
+            'event_type' => $eventType !== '' ? $eventType : PartnershipInquiry::TYPE_SPONSORSHIP,
+            'description' => $combinedDescription !== '' ? $combinedDescription : 'Pengajuan proposal kerja sama bisnis melalui portal publik.',
+            'requested_date' => ! empty($validated['requested_date']) ? $validated['requested_date'] : null,
+            'guests_estimate' => isset($validated['guests_estimate']) && $validated['guests_estimate'] !== '' ? (int) $validated['guests_estimate'] : null,
+            'budget_idr' => isset($validated['budget_idr']) && $validated['budget_idr'] !== '' ? (int) $validated['budget_idr'] : null,
             'proposal_pdf_path' => $proposalPdfPath,
             'status' => PartnershipInquiry::STATUS_PENDING_DECISION,
-            'extracted_params' => array_filter([
-                'space_needs' => $spaceNeeds !== '' ? $spaceNeeds : null,
-                'revenue_share_scheme' => $revenueShareScheme !== '' ? $revenueShareScheme : null,
-                'attachment' => $attachmentMeta,
-            ], fn ($v) => $v !== null),
+            'extracted_params' => $extractedParams,
         ]);
+
+        $valueSummary = $inquiry->budget_idr !== null
+            ? 'Nilai proposal: Rp '.number_format($inquiry->budget_idr, 0, ',', '.')
+            : 'Nilai proposal: Menunggu diskusi';
+        $targetSummary = $inquiry->requested_date
+            ? ' Target mulai: '.$inquiry->requested_date->translatedFormat('d M Y').'.'
+            : '';
 
         AppNotification::create([
             'recipient_id' => null,
             'role_target' => User::ROLE_OWNER,
             'type' => 'partnership_new',
-            'title' => "Pengajuan Kerja Sama Baru: {$inquiry->organization_name}",
-            'body' => "{$inquiry->event_title} ({$inquiry->guests_estimate} peserta) diajukan untuk {$inquiry->requested_date?->translatedFormat('d M Y')}. Menunggu persetujuan Pemilik sebelum email konfirmasi 2x24 jam dikirim.",
+            'title' => "Pengajuan {$typeLabel} Baru: {$inquiry->organization_name}",
+            'body' => "{$inquiry->event_title} ({$valueSummary}).{$targetSummary} Menunggu persetujuan Pemilik sebelum email konfirmasi 2x24 jam dikirim.",
             'action_url' => '/owner/keputusan-bisnis',
-            'payload' => ['inquiry_code' => $inquiry->inquiry_code],
+            'payload' => ['inquiry_code' => $inquiry->inquiry_code, 'event_type' => $inquiry->event_type],
         ]);
 
         $aiConnected = false;
@@ -211,14 +229,18 @@ class PartnershipTriageService
             $aiResult = $this->aiService->evaluatePartnershipInquiry($inquiry->id, [
                 'inquiry_code' => $inquiry->inquiry_code,
                 'organization_name' => $inquiry->organization_name,
+                'company_profile_url' => $companyProfileUrl,
                 'event_title' => $inquiry->event_title,
                 'event_type' => $inquiry->event_type,
+                'partnership_type_label' => $typeLabel,
+                'partnership_duration' => $partnershipDuration,
                 'description' => $inquiry->description,
                 'requested_date' => $inquiry->requested_date?->toDateString(),
                 'guests_estimate' => $inquiry->guests_estimate,
                 'budget_idr' => $inquiry->budget_idr,
                 'space_needs' => $spaceNeeds,
                 'revenue_share_scheme' => $revenueShareScheme,
+                'business_details' => $businessDetails,
             ]);
 
             $aiConnected = (bool) ($aiResult['ai_connected'] ?? false);
@@ -586,5 +608,52 @@ class PartnershipTriageService
         } while (PartnershipInquiry::where('inquiry_code', $code)->exists());
 
         return $code;
+    }
+
+    /**
+     * Extract and sanitize category-specific business partnership attributes.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function extractBusinessDetails(string $eventType, array $validated): array
+    {
+        $fields = match ($eventType) {
+            PartnershipInquiry::TYPE_SPONSORSHIP => [
+                'sponsorship_tier' => 120,
+                'brand_benefit' => 500,
+                'target_audience' => 255,
+            ],
+            PartnershipInquiry::TYPE_SUPPLIER => [
+                'supply_category' => 150,
+                'moq_and_capacity' => 255,
+                'unit_price_range' => 150,
+            ],
+            PartnershipInquiry::TYPE_INVESTOR => [
+                'investment_scheme' => 150,
+                'expected_roi' => 150,
+                'investor_background' => 255,
+            ],
+            PartnershipInquiry::TYPE_OPEN_TENANT => [
+                'tenant_product_type' => 150,
+                'booth_size_needs' => 150,
+                'operational_hours' => 120,
+            ],
+            default => [],
+        };
+
+        $details = [];
+        foreach ($fields as $key => $maxLen) {
+            $val = $this->sanitizeText(isset($validated[$key]) ? (string) $validated[$key] : null, $maxLen);
+            if ($val !== '') {
+                $details[$key] = $val;
+            }
+        }
+
+        if ($eventType === PartnershipInquiry::TYPE_SUPPLIER && isset($validated['lead_time_days']) && $validated['lead_time_days'] !== '') {
+            $details['lead_time_days'] = (int) $validated['lead_time_days'];
+        }
+
+        return $details;
     }
 }

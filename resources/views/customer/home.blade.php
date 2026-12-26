@@ -543,7 +543,7 @@
        class="group relative min-h-[240px] sm:min-h-[280px] overflow-hidden flex items-center justify-center p-8 text-center border-t md:border-t-0 md:border-l border-[#F6F1E7]/15">
         @if ($ctaRightPhoto && $ctaRightPhoto['url'])
             <img src="{{ $ctaRightPhoto['url'] }}"
-                 alt="Kerja Sama Acara BRISE"
+                 alt="Kerja Sama Bisnis BRISE"
                  width="720"
                  height="400"
                  loading="lazy"
@@ -551,9 +551,9 @@
         @endif
         <div class="absolute inset-0 bg-[#1B130F]/75 group-hover:bg-burgundy-dark/85 transition-colors duration-300"></div>
         <div class="relative z-10 space-y-2 text-[#F6F1E7]">
-            <p class="font-mono text-[10px] tracking-[0.18em] uppercase text-khaki">Kolaborasi Acara</p>
-            <h2 class="font-serif text-3xl sm:text-4xl">Diskusi &amp; Pengajuan Kerja Sama</h2>
-            <p class="text-xs text-[#F6F1E7]/85 pt-1">Unggah proposal komunitas atau acara kampus</p>
+            <p class="font-mono text-[10px] tracking-[0.18em] uppercase text-khaki">Kemitraan Bisnis</p>
+            <h2 class="font-serif text-3xl sm:text-4xl">Pengajuan Kerja Sama Bisnis</h2>
+            <p class="text-xs text-[#F6F1E7]/85 pt-1">Sponsorship, Mitra Supplier, Investor &amp; Open Tenant</p>
         </div>
     </a>
 </section>
