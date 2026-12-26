@@ -134,6 +134,45 @@
     }
 }
 
+@keyframes brise-steam-drift {
+    0% {
+        transform: translateY(4px);
+        opacity: 0;
+    }
+    30% {
+        opacity: 0.45;
+    }
+    100% {
+        transform: translateY(-16px);
+        opacity: 0;
+    }
+}
+
+@keyframes brise-hint-bounce {
+    0%, 100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(4px);
+    }
+}
+
+.brise-steam-1 {
+    animation: brise-steam-drift 3.4s ease-in-out infinite;
+}
+
+.brise-steam-2 {
+    animation: brise-steam-drift 3.8s ease-in-out 0.9s infinite;
+}
+
+.brise-steam-3 {
+    animation: brise-steam-drift 3.2s ease-in-out 1.6s infinite;
+}
+
+.brise-hint-bounce {
+    animation: brise-hint-bounce 1.8s ease-in-out infinite;
+}
+
 @media print {
     .bg-brise-canvas,
     .bg-brise-canvas-soft {
