@@ -80,7 +80,7 @@
                        name="q"
                        type="text"
                        placeholder="Ceritakan kopi atau camilan yang Anda inginkan..."
-                       class="flex-1 min-h-11 bg-transparent px-3.5 py-2 text-sm text-ink placeholder:text-muted-mono/75 focus:outline-none">
+                       class="flex-1 min-h-11 bg-transparent rounded-xl px-3.5 py-2 text-sm text-ink placeholder:text-muted-mono/75 focus-visible:outline-2 focus-visible:outline-burgundy">
                 <button type="submit"
                         class="min-h-11 px-6 rounded-full bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] text-sm font-semibold tracking-wide transition-colors shrink-0">
                     Tanya AI Barista
