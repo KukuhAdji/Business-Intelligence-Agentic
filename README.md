@@ -17,6 +17,12 @@ Aplikasi web Business Intelligence & operasional untuk **BRISE Coffee Shop Jembe
 
 ---
 
+| Peran | Email | Kata Sandi Awal | Halaman Awal |
+| --- | --- | --- | --- |
+| Pemilik (Owner) | `owner@brise-jember.id` | `BriseOwner#2026!` | `/owner/dashboard` |
+| Manager | `manager@brise-jember.id` | `BriseManager#2026!` | `/manager/dashboard` |
+| User Umum | Daftar mandiri di `/register` | Sesuai input pengguna | `/aktivitas-saya` |
+
 ## Prasyarat Setup Lokal
 
 Pastikan terpasang di sistem Anda (Windows PowerShell, macOS, atau Linux):
