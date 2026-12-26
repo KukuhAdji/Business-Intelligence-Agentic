@@ -26,6 +26,18 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_api_key: str = ""
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    nvidia_fallback_models: str = "nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    nvidia_temperature: float = 1.0
+    nvidia_top_p: float = 0.95
+    nvidia_max_tokens: int = 16384
+    nvidia_context_window: int = 262144
+    nvidia_compact_threshold_pct: int = 78
+    nvidia_enable_thinking: bool = True
+    nvidia_timeout: int = 90
+
     fallback_llm_base_url: str = ""
     fallback_llm_api_key: str = ""
     fallback_llm_model: str = "llama-3.3-70b-versatile"
@@ -36,6 +48,9 @@ class Settings(BaseSettings):
 
     resend_api_key: str = ""
     mail_from_address: str = "operasional@brise-jember.id"
+
+    def nvidia_fallback_model_list(self) -> list[str]:
+        return [m.strip() for m in self.nvidia_fallback_models.split(",") if m.strip()]
 
     def resolved_po_dir(self) -> Path:
         path = (API_ROOT / self.po_storage_dir).resolve()

@@ -46,7 +46,7 @@ class DispatchPoRequest(BaseModel):
 
 class OwnerCommandRequest(BaseModel):
     owner_id: int
-    command: str = Field(..., min_length=3, max_length=1500)
+    command: str = Field(..., min_length=2, max_length=1500)
     context: dict[str, Any] = Field(default_factory=dict)
 
 
