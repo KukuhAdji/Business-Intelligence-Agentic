@@ -48,7 +48,7 @@ class User extends Authenticatable
         return match ($this->role) {
             self::ROLE_OWNER => 'owner.dashboard',
             self::ROLE_MANAGER => 'manager.dashboard',
-            default => 'customer.activity',
+            default => 'home',
         };
     }
 

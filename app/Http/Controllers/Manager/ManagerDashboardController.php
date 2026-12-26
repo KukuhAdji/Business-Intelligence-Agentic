@@ -9,12 +9,19 @@ use App\Models\Reservation;
 use App\Models\SalesTransaction;
 use App\Models\StockAlert;
 use App\Models\SupplierOrder;
+use App\Services\ReservationBookingService;
 use Illuminate\View\View;
 
 class ManagerDashboardController extends Controller
 {
+    public function __construct(
+        private readonly ReservationBookingService $bookingService,
+    ) {}
+
     public function index(): View
     {
+        $this->bookingService->purgeExpiredUnconfirmedBookings();
+
         $todayStart = now()->startOfDay();
         $todayEnd = now()->endOfDay();
 
@@ -45,7 +52,13 @@ class ManagerDashboardController extends Controller
         $todayReservations = Reservation::query()
             ->with('table')
             ->whereBetween('start_time', [$todayStart, $todayEnd])
-            ->whereIn('status', ['confirmed', 'pending_approval', 'escalated', 'completed'])
+            ->whereIn('status', [
+                Reservation::STATUS_AWAITING_CONFIRMATION,
+                Reservation::STATUS_CONFIRMED,
+                Reservation::STATUS_PENDING_APPROVAL,
+                Reservation::STATUS_ESCALATED,
+                Reservation::STATUS_COMPLETED,
+            ])
             ->orderBy('start_time')
             ->get();
 

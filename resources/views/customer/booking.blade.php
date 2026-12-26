@@ -8,8 +8,6 @@
          chatUrl: '{{ route('customer.booking.chat') }}',
          csrfToken: '{{ csrf_token() }}',
          defaultDate: '{{ now()->addDay()->toDateString() }}',
-         userName: @js(auth()->user()?->name ?? ''),
-         userPhone: @js(auth()->user()?->phone ?? ''),
          preselectedMenus: @js($preselectedMenus)
      })">
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -127,16 +125,31 @@
                      :class="bookingResult.status === 'confirmed'
                         ? 'bg-[#ECFDF5] border-[#A7F3D0]'
                         : 'bg-[#FFFBEB] border-[#FDE68A]'">
-                    <div class="flex items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="px-2.5 py-1 rounded-full text-xs font-bold"
                               :class="bookingResult.status === 'confirmed' ? 'bg-[#065F46] text-white' : 'bg-[#92400E] text-white'"
-                              x-text="bookingResult.status === 'confirmed' ? 'Terkunci Otomatis' : 'Menunggu Tinjauan Manager'"></span>
-                        <span class="font-mono text-[11px] font-semibold text-muted-mono">Tiket Booking Ril</span>
+                              x-text="bookingResult.status === 'confirmed' ? 'Terkonfirmasi' : 'Menunggu Konfirmasi Email (10 Menit)'"></span>
+                        <span class="font-mono text-[11px] font-semibold text-muted-mono">Dicatat AI Agentic</span>
                     </div>
 
                     <div>
                         <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-muted-mono">Kode Booking</p>
                         <p class="text-2xl font-bold font-mono tracking-wider text-ink mt-0.5 tabular-nums" x-text="bookingResult.booking_code"></p>
+                    </div>
+
+                    <div class="rounded-xl p-3 text-xs border"
+                         :class="bookingResult.email_sent ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]' : 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'">
+                        <template x-if="bookingResult.email_sent">
+                            <p>
+                                Email kode booking dan tombol konfirmasi telah dikirim ke <strong x-text="bookingResult.customer_email"></strong>.
+                                Tekan tombol konfirmasi pada email sebelum <strong class="font-mono" x-text="bookingResult.confirmation_expires_at"></strong> agar pemesanan tidak dihapus otomatis.
+                            </p>
+                        </template>
+                        <template x-if="!bookingResult.email_sent">
+                            <p>
+                                Pemesanan dicatat dengan batas konfirmasi hingga <strong class="font-mono" x-text="bookingResult.confirmation_expires_at"></strong>, namun pengiriman email SMTP ke <strong x-text="bookingResult.customer_email"></strong> gagal. Periksa konfigurasi SMTP atau hubungi staf BRISE.
+                            </p>
+                        </template>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2.5 text-xs bg-ivory rounded-xl p-3.5 border border-[#241A15]/10">
@@ -244,7 +257,13 @@
                                class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3 py-2 text-xs text-ink">
                     </div>
                     <div>
-                        <label for="bk-contact" class="block text-xs font-semibold text-ink mb-1">No. WhatsApp / Email <span class="text-[#9F1239]">*</span></label>
+                        <label for="bk-email" class="block text-xs font-semibold text-ink mb-1">Email Aktif <span class="text-[#9F1239]">*</span></label>
+                        <input id="bk-email" type="email" x-model="form.customer_email" placeholder="nama@email.com"
+                               class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3 py-2 text-xs text-ink">
+                        <p class="mt-1 text-[11px] text-muted-mono">Kode booking dan tombol konfirmasi (berlaku 10 menit) dikirim otomatis ke email ini.</p>
+                    </div>
+                    <div>
+                        <label for="bk-contact" class="block text-xs font-semibold text-ink mb-1">No. WhatsApp (Opsional)</label>
                         <input id="bk-contact" type="text" x-model="form.contact" placeholder="08xxxxxxxxxx"
                                class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3 py-2 text-xs text-ink">
                     </div>
@@ -305,8 +324,9 @@ function bookingConcierge(config) {
             preferred_area: '',
             table_id: null,
             is_vip: false,
-            customer_name: config.userName || '',
-            contact: config.userPhone || '',
+            customer_name: '',
+            customer_email: '',
+            contact: '',
             notes: ''
         },
         get activeAreaInfo() {
@@ -330,8 +350,13 @@ function bookingConcierge(config) {
         },
         confirmBooking() {
             this.formError = '';
-            if (!this.form.customer_name.trim() || !this.form.contact.trim()) {
-                this.formError = 'Lengkapi Nama Pemesan dan No. WhatsApp / Kontak sebelum mengunci jadwal.';
+            const emailVal = this.form.customer_email.trim();
+            if (!this.form.customer_name.trim() || !emailVal) {
+                this.formError = 'Lengkapi Nama Pemesan dan Email Aktif sebelum mengunci jadwal.';
+                return;
+            }
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+                this.formError = 'Format alamat email tidak valid.';
                 return;
             }
             this.sendChat('book');
@@ -360,6 +385,7 @@ function bookingConcierge(config) {
                 if (this.form.preferred_area) payload.preferred_area = this.form.preferred_area;
                 if (this.form.table_id) payload.table_id = this.form.table_id;
                 if (this.form.customer_name) payload.customer_name = this.form.customer_name;
+                if (this.form.customer_email) payload.customer_email = this.form.customer_email.trim();
                 if (this.form.contact) payload.contact = this.form.contact;
                 if (this.form.notes) payload.notes = this.form.notes;
                 if (this.preselectedMenus.length > 0) payload.preselected_menus = this.preselectedMenus;

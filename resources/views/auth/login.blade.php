@@ -1,17 +1,17 @@
 @extends('layouts.portal')
 
-@section('title', 'Masuk ke BRISE')
+@section('title', 'Masuk Internal BRISE')
 
 @section('content')
 <section class="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16 flex items-center justify-center">
     <div class="w-full max-w-md space-y-6">
         <div class="text-center space-y-2">
-            <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-burgundy">Autentikasi Akun</p>
+            <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-burgundy">Akses Internal Staff</p>
             <h1 class="font-serif text-3xl sm:text-4xl font-semibold tracking-[-0.02em] text-ink leading-tight">
                 Masuk ke <span class="italic text-burgundy">BRISE.</span>
             </h1>
             <p class="text-sm text-muted-mono leading-relaxed">
-                Gunakan akun pelanggan, Manager, atau Pemilik BRISE Coffee &amp; Eatery Jember.
+                Khusus untuk akun internal Manager dan Pemilik BRISE Coffee &amp; Eatery Jember.
             </p>
         </div>
 
@@ -28,8 +28,8 @@
                            required
                            autofocus
                            autocomplete="email"
-                           placeholder="nama@email.com"
-                           class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted-mono/65 focus:border-burgundy">
+                           placeholder="nama@brise-jember.id"
+                           class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/20 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted-mono/70 focus:border-burgundy">
                     @error('email')
                         <p class="mt-1 text-xs font-medium text-[#9F1239]">{{ $message }}</p>
                     @enderror
@@ -43,7 +43,7 @@
                            required
                            autocomplete="current-password"
                            placeholder="Masukkan kata sandi"
-                           class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted-mono/65 focus:border-burgundy">
+                           class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/20 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted-mono/70 focus:border-burgundy">
                     @error('password')
                         <p class="mt-1 text-xs font-medium text-[#9F1239]">{{ $message }}</p>
                     @enderror
@@ -58,24 +58,24 @@
 
                 <button type="submit"
                         class="w-full min-h-11 rounded-xl bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] font-semibold py-2.5 px-4 text-sm transition-colors">
-                    Masuk ke Akun
+                    Masuk ke Ruang Kerja
                 </button>
             </form>
 
-            @if ($googleOAuthEnabled)
-                <div class="pt-4 border-t border-[#241A15]/10 space-y-3">
-                    <a href="{{ route('auth.google') }}"
-                       class="w-full min-h-11 inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#FAF7F1] hover:bg-sand border border-[#241A15]/20 text-ink text-sm font-medium transition-colors">
-                        <span>Lanjutkan dengan Google</span>
+            <div class="pt-4 border-t border-[#241A15]/10 space-y-2.5 text-xs text-muted-mono">
+                <p class="leading-relaxed">
+                    Ingin memesan tempat atau mengajukan kerja sama? Pengunjung tidak perlu login atau membuat akun. Kode booking dan tombol konfirmasi dikirim langsung ke email aktif Anda.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <a href="{{ route('customer.booking') }}"
+                       class="min-h-11 inline-flex items-center px-3.5 rounded-xl border border-[#241A15]/18 bg-[#FAF7F1] hover:bg-sand text-xs font-semibold text-ink transition-colors">
+                        Booking Tempat
+                    </a>
+                    <a href="{{ route('customer.partnership') }}"
+                       class="min-h-11 inline-flex items-center px-3.5 rounded-xl border border-[#241A15]/18 bg-[#FAF7F1] hover:bg-sand text-xs font-semibold text-ink transition-colors">
+                        Ajukan Kerja Sama
                     </a>
                 </div>
-            @endif
-
-            <div class="pt-4 border-t border-[#241A15]/10 text-center text-xs text-muted-mono">
-                Belum memiliki akun pelanggan?
-                <a href="{{ route('register') }}" class="font-semibold text-burgundy hover:underline ml-1">
-                    Daftar Akun Baru
-                </a>
             </div>
         </div>
     </div>

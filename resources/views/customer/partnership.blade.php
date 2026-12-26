@@ -23,8 +23,8 @@
         <div class="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-6 space-y-4">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <span class="inline-flex items-center px-2.5 py-1 rounded-full bg-[#065F46] text-white text-xs font-semibold">
-                        Tiket Pengajuan Diterbitkan
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full bg-[#92400E] text-white text-xs font-semibold">
+                        Menunggu Konfirmasi Pemilik
                     </span>
                     <h2 class="font-serif text-xl sm:text-2xl text-[#065F46] font-semibold mt-2">
                         Nomor Tiket: <span class="font-mono text-lg sm:text-xl tracking-wide">{{ $ticket['inquiry_code'] }}</span>
@@ -36,6 +36,10 @@
                 <span class="px-3 py-1 rounded-full bg-ivory border border-[#A7F3D0] font-mono text-[11px] font-medium text-[#065F46] tabular-nums">
                     Diproses dalam {{ $seconds }} detik
                 </span>
+            </div>
+
+            <div class="rounded-xl bg-ivory border border-[#A7F3D0] p-3.5 text-xs text-ink leading-relaxed">
+                Pengajuan kerja sama Anda telah dicatat oleh BRISE Agentic AI dengan status <strong>Menunggu Konfirmasi Pemilik</strong>. Setelah disetujui oleh Pemilik BRISE, email resmi beserta tombol konfirmasi (berlaku <strong>2x24 jam</strong>) akan otomatis dikirim ke <strong class="font-mono">{{ $ticket['contact_email'] ?? '-' }}</strong>.
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-ivory rounded-xl p-4 border border-[#A7F3D0]">
@@ -140,23 +144,24 @@
 
                     <div>
                         <label for="contact_name" class="block text-xs font-semibold text-ink mb-1">Penanggung Jawab <span class="text-[#9F1239]">*</span></label>
-                        <input type="text" id="contact_name" name="contact_name" value="{{ old('contact_name', auth()->user()?->name) }}" required
+                        <input type="text" id="contact_name" name="contact_name" value="{{ old('contact_name') }}" required
                                placeholder="Nama lengkap PIC"
                                class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3.5 py-2 text-sm text-ink">
                     </div>
 
                     <div>
                         <label for="contact_phone" class="block text-xs font-semibold text-ink mb-1">No. WhatsApp <span class="text-[#9F1239]">*</span></label>
-                        <input type="text" id="contact_phone" name="contact_phone" value="{{ old('contact_phone', auth()->user()?->phone) }}" required
+                        <input type="text" id="contact_phone" name="contact_phone" value="{{ old('contact_phone') }}" required
                                placeholder="08xxxxxxxxxx"
                                class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3.5 py-2 text-sm text-ink">
                     </div>
 
                     <div>
-                        <label for="contact_email" class="block text-xs font-semibold text-ink mb-1">Email Kontak</label>
-                        <input type="email" id="contact_email" name="contact_email" value="{{ old('contact_email', auth()->user()?->email) }}"
+                        <label for="contact_email" class="block text-xs font-semibold text-ink mb-1">Email Aktif <span class="text-[#9F1239]">*</span></label>
+                        <input type="email" id="contact_email" name="contact_email" value="{{ old('contact_email') }}" required
                                placeholder="email@organisasi.id"
                                class="w-full min-h-11 rounded-xl bg-white border border-[#241A15]/18 px-3.5 py-2 text-sm text-ink">
+                        <p class="mt-1 text-[11px] text-muted-mono">Email konfirmasi (batas 2x24 jam) dikirim ke sini setelah disetujui Pemilik.</p>
                     </div>
                 </div>
 

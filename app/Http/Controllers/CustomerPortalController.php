@@ -246,8 +246,9 @@ class CustomerPortalController extends Controller
         $time = $validated['time'] ?? $this->extractTime($message);
         $durationHours = (int) ($validated['duration_hours'] ?? 2);
         $preferredArea = $validated['preferred_area'] ?? $this->extractArea($message);
-        $customerName = isset($validated['customer_name']) ? $this->sanitize($validated['customer_name']) : (Auth::user()?->name);
-        $contact = isset($validated['contact']) ? $this->sanitize($validated['contact']) : (Auth::user()?->phone);
+        $customerName = isset($validated['customer_name']) ? $this->sanitize($validated['customer_name']) : null;
+        $customerEmail = isset($validated['customer_email']) ? strtolower(trim((string) $validated['customer_email'])) : null;
+        $contact = isset($validated['contact']) ? $this->sanitize($validated['contact']) : $customerEmail;
         $notes = isset($validated['notes']) ? $this->sanitize($validated['notes']) : null;
         $preselectedMenus = is_array($validated['preselected_menus'] ?? null) ? $validated['preselected_menus'] : null;
 
@@ -259,6 +260,7 @@ class CustomerPortalController extends Controller
                 'is_vip' => $isVip,
                 'date' => $date,
                 'time' => $time,
+                'duration_hours' => $durationHours,
                 'preferred_area' => $preferredArea,
             ]);
             $aiConnected = (bool) ($aiResponse['ai_connected'] ?? false);
@@ -315,23 +317,23 @@ class CustomerPortalController extends Controller
             ]);
         }
 
-        $availableTables = $this->reservationService->findAvailableTables($startTime, $endTime, $partySize, $preferredArea);
+        $effectiveArea = $preferredArea ?: ($isVip ? 'meeting_corner' : null);
+        $availableTables = $this->reservationService->findAvailableTables($startTime, $endTime, $partySize, $effectiveArea);
         $routing = $this->reservationService->determineRouting($partySize, $isVip);
 
-        if ($action === 'book' && filled($customerName) && filled($contact)) {
+        if ($action === 'book' && filled($customerName) && filled($customerEmail)) {
             $bookingResult = $this->reservationService->createBooking([
-                'user_id' => Auth::id(),
                 'customer_name' => (string) $customerName,
-                'contact' => (string) $contact,
+                'customer_email' => (string) $customerEmail,
+                'contact' => (string) ($contact ?: $customerEmail),
                 'start_time' => $startTime,
                 'end_time' => $endTime,
                 'party_size' => $partySize,
                 'is_vip' => $isVip,
                 'table_id' => $validated['table_id'] ?? null,
-                'preferred_area' => $preferredArea,
+                'preferred_area' => $effectiveArea,
                 'notes' => $notes,
                 'preselected_menus' => $preselectedMenus,
-                'confirmation_channel' => 'whatsapp_web',
             ]);
 
             if (! $bookingResult['success']) {
@@ -371,22 +373,27 @@ class CustomerPortalController extends Controller
                     'tier' => $res->tier,
                     'is_vip' => $res->is_vip,
                     'party_size' => $res->party_size,
+                    'customer_email' => $res->customer_email,
+                    'email_sent' => (bool) ($bookingResult['email_sent'] ?? false),
+                    'confirmation_expires_at' => $res->confirmation_expires_at
+                        ?->timezone(config('app.timezone', 'Asia/Jakarta'))
+                        ->translatedFormat('d M Y, H:i').' WIB',
                     'table_code' => $res->table?->code,
                     'table_name' => $res->table?->name,
-                    'start_time' => $res->start_time->translatedFormat('d M Y, H:i'),
-                    'end_time' => $res->end_time->format('H:i'),
+                    'start_time' => $res->start_time->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i'),
+                    'end_time' => $res->end_time->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i'),
                     'rule_label' => $bookingResult['routing']['rule_label'],
                     'preselected_menus' => $res->preselected_menus ?? [],
                 ],
             ]);
         }
 
-        if ($availableTables->isEmpty() && $routing['auto_lock']) {
-            $alternatives = $this->reservationService->suggestAlternativeSlots($startTime, $durationHours * 60, $partySize, $preferredArea);
+        if ($availableTables->isEmpty()) {
+            $alternatives = $this->reservationService->suggestAlternativeSlots($startTime, $durationHours * 60, $partySize, $effectiveArea);
 
             return response()->json([
                 'ai_connected' => $aiConnected,
-                'reply_text' => "Slot meja untuk {$partySize} orang pada ".$startTime->translatedFormat('d M Y, H:i').' WIB sedang penuh. Berikut jadwal alternatif yang masih tersedia:',
+                'reply_text' => "Slot meja untuk {$partySize} orang pada ".$startTime->translatedFormat('d M Y, H:i').' WIB sedang penuh atau melebihi kapasitas ruangan tersedia. Berikut jadwal alternatif yang masih tersedia:',
                 'parsed_slots' => [
                     'party_size' => $partySize,
                     'date' => $date,
@@ -408,9 +415,7 @@ class CustomerPortalController extends Controller
             'area' => $t->area,
         ])->values()->all();
 
-        $availabilityMsg = $routing['auto_lock']
-            ? "Meja tersedia untuk {$partySize} orang pada ".$startTime->translatedFormat('d M Y, H:i')." sampai {$endTime->format('H:i')} WIB ({$routing['rule_label']}). Lengkapi nama dan kontak di panel kanan lalu klik Kunci Jadwal Ruangan."
-            : ($aiReply ?? "Permintaan untuk {$partySize} orang".($isVip ? ' (VIP)' : '')." akan diteruskan ke Manager ({$routing['rule_label']}). Lengkapi nama dan kontak di panel kanan untuk meneruskan permintaan.");
+        $availabilityMsg = $aiReply ?: ("Ruangan tersedia untuk {$partySize} orang pada ".$startTime->translatedFormat('d M Y, H:i')." sampai {$endTime->format('H:i')} WIB. Lengkapi nama pemesan dan email aktif di panel kanan lalu klik Kunci Jadwal Ruangan; kode booking dan tombol konfirmasi 10 menit akan dikirim langsung ke email Anda.");
 
         return response()->json([
             'ai_connected' => $aiConnected,
@@ -467,7 +472,7 @@ class CustomerPortalController extends Controller
         $result = $this->partnershipService->submitPublicInquiry(
             validated: $request->validated(),
             proposalFile: $request->file('proposal_file'),
-            userId: Auth::id(),
+            userId: null,
         );
 
         $inquiry = $result['inquiry'];
@@ -477,6 +482,7 @@ class CustomerPortalController extends Controller
             ->with('partnership_ticket', [
                 'inquiry_code' => $inquiry->inquiry_code,
                 'organization_name' => $inquiry->organization_name,
+                'contact_email' => $inquiry->contact_email,
                 'event_title' => $inquiry->event_title,
                 'requested_date' => $inquiry->requested_date?->translatedFormat('d M Y'),
                 'guests_estimate' => $inquiry->guests_estimate,
@@ -485,55 +491,6 @@ class CustomerPortalController extends Controller
                 'ai_connected' => $result['ai_connected'],
                 'response_time_ms' => $result['response_time_ms'],
             ]);
-    }
-
-    public function myActivity(Request $request): View
-    {
-        $user = $request->user();
-
-        $reservations = Reservation::query()
-            ->with('table')
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if (filled($user->phone)) {
-                    $q->orWhere('contact', $user->phone);
-                }
-            })
-            ->latest('start_time')
-            ->limit(25)
-            ->get();
-
-        $inquiries = PartnershipInquiry::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id)
-                    ->orWhere('contact_email', $user->email);
-            })
-            ->latest()
-            ->limit(25)
-            ->get();
-
-        $preferences = UserMenuPreference::query()
-            ->where('user_id', $user->id)
-            ->latest()
-            ->limit(15)
-            ->get();
-
-        $recommendedIds = $preferences
-            ->flatMap(fn (UserMenuPreference $p): array => is_array($p->recommended_menu_ids) ? $p->recommended_menu_ids : [])
-            ->unique()
-            ->all();
-
-        $menusById = MenuItem::query()
-            ->whereIn('id', $recommendedIds)
-            ->get(['id', 'sku', 'name', 'price_idr', 'display_category', 'image_path'])
-            ->keyBy('id');
-
-        return view('customer.activity', [
-            'reservations' => $reservations,
-            'inquiries' => $inquiries,
-            'preferences' => $preferences,
-            'menusById' => $menusById,
-        ]);
     }
 
     /**

@@ -13,9 +13,16 @@
                 <p class="text-xs text-muted-mono">Bandingkan skor kecocokan dan proyeksi keramaian tanggal N-HiTS sebelum mengunci ruang acara.</p>
             </div>
             <div class="flex flex-wrap gap-1.5">
-                @foreach (['all' => 'Semua ('.$counts['all'].')', 'pending_decision' => 'Menunggu', 'approved' => 'Disetujui', 'rejected' => 'Ditolak'] as $k => $lbl)
+                @foreach ([
+                    'all' => 'Semua ('.$counts['all'].')',
+                    'pending_decision' => 'Menunggu Pemilik ('.$counts['pending'].')',
+                    'approved_awaiting_confirmation' => 'Menunggu Mitra 2x24j ('.$counts['awaiting_partner'].')',
+                    'confirmed' => 'Terkonfirmasi ('.$counts['confirmed'].')',
+                    'expired' => 'Kedaluwarsa ('.$counts['expired'].')',
+                    'rejected' => 'Ditolak ('.$counts['rejected'].')',
+                ] as $k => $lbl)
                     <a href="{{ route('owner.decisions.index', ['status' => $k]) }}"
-                       class="min-h-9 inline-flex items-center px-3 rounded-lg text-xs font-semibold border {{ $statusFilter === $k ? 'bg-burgundy text-[#FAF7F1] border-burgundy' : 'bg-ivory text-ink border-[#241A15]/14 hover:bg-sand/60' }}">
+                       class="min-h-11 inline-flex items-center px-3 rounded-lg text-xs font-semibold border {{ $statusFilter === $k ? 'bg-burgundy text-[#FAF7F1] border-burgundy' : 'bg-ivory text-ink border-[#241A15]/14 hover:bg-sand/60' }}">
                         {{ $lbl }}
                     </a>
                 @endforeach
@@ -29,19 +36,26 @@
                 $dateKey = $inq->requested_date?->toDateString();
                 $crowd = $dateKey ? ($crowdProjections[$dateKey] ?? null) : null;
                 $params = is_array($inq->extracted_params) ? $inq->extracted_params : [];
+                $statusBadge = match ($inq->status) {
+                    'confirmed', 'approved' => ['Terkonfirmasi Mitra', 'bg-[#ECFDF5] text-[#065F46]'],
+                    'approved_awaiting_confirmation' => ['Disetujui · Menunggu Mitra (2x24 Jam)', 'bg-[#FFFBEB] text-[#92400E]'],
+                    'expired' => ['Kedaluwarsa (>2x24 Jam)', 'bg-sand text-muted-mono'],
+                    'rejected' => ['Ditolak', 'bg-[#FFF1F2] text-[#9F1239]'],
+                    default => ['Menunggu Konfirmasi Pemilik', 'bg-[#FFFBEB] text-[#92400E]'],
+                };
             @endphp
             <article class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 shadow-xs space-y-4" x-data="{ showReject: false }">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="space-y-1">
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-sand text-ink">{{ $inq->inquiry_code }}</span>
-                            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold {{ $inq->status === 'approved' ? 'bg-[#ECFDF5] text-[#065F46]' : ($inq->status === 'rejected' ? 'bg-[#FFF1F2] text-[#9F1239]' : 'bg-[#FFFBEB] text-[#92400E]') }}">
-                                {{ str_replace('_', ' ', strtoupper($inq->status)) }}
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold {{ $statusBadge[1] }}">
+                                {{ $statusBadge[0] }}
                             </span>
                         </div>
                         <h3 class="font-serif text-xl font-semibold text-ink">{{ $inq->event_title }}</h3>
                         <p class="text-xs text-muted-mono">
-                            {{ $inq->organization_name }} &middot; PIC: {{ $inq->contact_name }} ({{ $inq->contact_phone }})
+                            {{ $inq->organization_name }} &middot; PIC: {{ $inq->contact_name }} ({{ $inq->contact_phone }})@if($inq->contact_email) &middot; <span class="font-mono">{{ $inq->contact_email }}</span>@endif
                         </p>
                     </div>
                     <div class="w-full sm:w-44 bg-[#FAF7F1] rounded-xl p-3 border border-[#241A15]/10">
@@ -81,9 +95,28 @@
                     </div>
                 @endif
 
-                @if (! empty($params['locked_booking_code']))
-                    <div class="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] p-3 text-xs font-semibold text-[#065F46]">
-                        Ruang Acara Terkunci: Kode Booking <span class="font-mono">{{ $params['locked_booking_code'] }}</span>
+                @if ($inq->status === 'approved_awaiting_confirmation')
+                    <div class="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 text-xs text-[#92400E] space-y-1">
+                        <p class="font-semibold">
+                            Email persetujuan telah diproses ke {{ $inq->contact_email ?? '-' }}.
+                            Batas konfirmasi mitra (2x24 jam): <span class="font-mono">{{ $inq->confirmation_expires_at?->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i') }} WIB</span>.
+                        </p>
+                        @if (! empty($params['locked_booking_code']))
+                            <p>Ruang sementara disiapkan: <span class="font-mono font-semibold">{{ $params['locked_booking_code'] }}</span></p>
+                        @endif
+                    </div>
+                @elseif (in_array($inq->status, ['confirmed', 'approved'], true))
+                    <div class="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] p-3 text-xs font-semibold text-[#065F46] space-y-1">
+                        <p>
+                            Kerja sama telah terkonfirmasi{{ $inq->partner_confirmed_at ? ' pada '.$inq->partner_confirmed_at->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i').' WIB' : '' }}.
+                        </p>
+                        @if (! empty($params['locked_booking_code']))
+                            <p>Ruang Acara Terkunci: Kode Booking <span class="font-mono">{{ $params['locked_booking_code'] }}</span></p>
+                        @endif
+                    </div>
+                @elseif ($inq->status === 'expired')
+                    <div class="rounded-xl bg-sand/70 border border-[#241A15]/12 p-3 text-xs text-muted-mono">
+                        Persetujuan kedaluwarsa karena mitra tidak mengonfirmasi email dalam batas waktu 2x24 jam.
                     </div>
                 @elseif (in_array($inq->status, ['new', 'clarification_pending', 'pending_decision'], true))
                     <form method="POST" action="{{ route('owner.decisions.partnership', $inq) }}" class="bg-[#FAF7F1] rounded-xl p-4 border border-[#241A15]/12 space-y-3" x-data="{ lockRoom: true }">
@@ -92,13 +125,13 @@
 
                         <label class="inline-flex items-center gap-2 text-xs font-semibold text-ink">
                             <input type="checkbox" name="lock_room" value="1" x-model="lockRoom" class="w-4 h-4 rounded accent-[#6B1D23]">
-                            <span>Kunci jadwal ruang otomatis pada {{ $inq->requested_date?->translatedFormat('d M Y') ?? '-' }}</span>
+                            <span>Siapkan jadwal ruang acara pada {{ $inq->requested_date?->translatedFormat('d M Y') ?? '-' }} (aktif penuh saat mitra konfirmasi)</span>
                         </label>
 
                         <div x-show="lockRoom" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <div>
-                                <label class="block text-[11px] font-semibold text-muted-mono mb-1">Ruang Acara</label>
-                                <select name="table_id" class="w-full min-h-10 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
+                                <label for="table-id-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Ruang Acara</label>
+                                <select id="table-id-{{ $inq->id }}" name="table_id" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
                                     @foreach ($tables as $tbl)
                                         <option value="{{ $tbl->id }}" @selected($tbl->code === 'MC-02')>
                                             {{ $tbl->code }} : {{ $tbl->name }} ({{ $tbl->capacity }} org)
@@ -107,12 +140,12 @@
                                 </select>
                             </div>
                             <div>
-                                <label class="block text-[11px] font-semibold text-muted-mono mb-1">Jam Mulai</label>
-                                <input type="time" name="start_hour" value="18:00" class="w-full min-h-10 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
+                                <label for="start-hour-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Jam Mulai</label>
+                                <input id="start-hour-{{ $inq->id }}" type="time" name="start_hour" value="18:00" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
                             </div>
                             <div>
-                                <label class="block text-[11px] font-semibold text-muted-mono mb-1">Jam Selesai</label>
-                                <input type="time" name="end_hour" value="21:00" class="w-full min-h-10 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
+                                <label for="end-hour-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Jam Selesai</label>
+                                <input id="end-hour-{{ $inq->id }}" type="time" name="end_hour" value="21:00" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
                             </div>
                         </div>
 
@@ -123,7 +156,7 @@
                             </button>
                             <button type="submit"
                                     class="min-h-11 px-5 rounded-xl bg-[#065F46] hover:bg-emerald-900 text-white text-xs font-semibold">
-                                Setujui Final &amp; Kunci Ruang
+                                Setujui &amp; Kirim Email Konfirmasi (2x24 Jam)
                             </button>
                         </div>
                     </form>
@@ -132,13 +165,13 @@
                         <form method="POST" action="{{ route('owner.decisions.partnership', $inq) }}" class="space-y-2.5">
                             @csrf
                             <input type="hidden" name="decision" value="reject">
-                            <label class="block text-xs font-semibold text-[#9F1239]">Alasan Penolakan (Disimpan ke Memori Agentic AI)</label>
-                            <textarea name="rejection_reason" rows="2" required minlength="5"
+                            <label for="reject-reason-{{ $inq->id }}" class="block text-xs font-semibold text-[#9F1239]">Alasan Penolakan (Disimpan ke Memori Agentic AI)</label>
+                            <textarea id="reject-reason-{{ $inq->id }}" name="rejection_reason" rows="2" required minlength="5"
                                       placeholder="Sebutkan alasan operasional penolakan..."
                                       class="w-full rounded-xl border border-[#FECDD3] bg-white px-3 py-2 text-xs"></textarea>
                             <div class="flex justify-end gap-2">
-                                <button type="button" @click="showReject = false" class="min-h-10 px-3 rounded-lg text-xs text-muted-mono">Batal</button>
-                                <button type="submit" class="min-h-10 px-4 rounded-lg bg-[#9F1239] text-white text-xs font-semibold">Konfirmasi Penolakan</button>
+                                <button type="button" @click="showReject = false" class="min-h-11 px-3.5 rounded-lg text-xs text-muted-mono">Batal</button>
+                                <button type="submit" class="min-h-11 px-4 rounded-lg bg-[#9F1239] text-white text-xs font-semibold">Konfirmasi Penolakan</button>
                             </div>
                         </form>
                     </div>

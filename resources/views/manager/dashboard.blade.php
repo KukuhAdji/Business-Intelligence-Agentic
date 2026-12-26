@@ -117,7 +117,12 @@
                                 </p>
                             </div>
                             <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 {{ $res->status === 'confirmed' ? 'bg-[#ECFDF5] text-[#065F46]' : 'bg-[#FFFBEB] text-[#92400E]' }}">
-                                {{ $res->status === 'confirmed' ? 'Terkonfirmasi' : ucfirst(str_replace('_', ' ', $res->status)) }}
+                                {{ match ($res->status) {
+                                    'confirmed' => 'Terkonfirmasi',
+                                    'awaiting_confirmation' => 'Menunggu Email (10m)',
+                                    'completed' => 'Check-In Selesai',
+                                    default => ucfirst(str_replace('_', ' ', $res->status)),
+                                } }}
                             </span>
                         </div>
                     @endforeach
@@ -158,7 +163,7 @@
                             <form method="POST" action="{{ route('manager.inventory.po.receive', $order) }}">
                                 @csrf
                                 <button type="submit"
-                                        class="min-h-9 px-3 rounded-lg bg-[#065F46] hover:bg-emerald-900 text-white text-xs font-semibold shrink-0">
+                                        class="min-h-11 px-3.5 rounded-lg bg-[#065F46] hover:bg-emerald-900 text-white text-xs font-semibold shrink-0">
                                     Terima Barang
                                 </button>
                             </form>

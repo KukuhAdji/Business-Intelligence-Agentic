@@ -23,6 +23,8 @@ class ManagerSpaceController extends Controller
     {
         Gate::authorize('viewAny', Reservation::class);
 
+        $this->bookingService->purgeExpiredUnconfirmedBookings();
+
         $date = (string) $request->query('date', '');
         $status = (string) $request->query('status', 'all');
         $area = (string) $request->query('area', 'all');
@@ -49,7 +51,13 @@ class ManagerSpaceController extends Controller
 
         $tables = CafeTable::query()->orderBy('code')->get();
         $dayBookings = Reservation::query()
-            ->whereIn('status', ['pending_approval', 'confirmed', 'escalated', 'completed'])
+            ->whereIn('status', [
+                Reservation::STATUS_AWAITING_CONFIRMATION,
+                Reservation::STATUS_PENDING_APPROVAL,
+                Reservation::STATUS_CONFIRMED,
+                Reservation::STATUS_ESCALATED,
+                Reservation::STATUS_COMPLETED,
+            ])
             ->whereBetween('start_time', [$occupancyDay->copy()->startOfDay(), $occupancyDay->copy()->endOfDay()])
             ->get()
             ->groupBy('table_id');
@@ -72,10 +80,10 @@ class ManagerSpaceController extends Controller
 
         $counts = [
             'all' => Reservation::count(),
-            'pending_approval' => Reservation::where('status', 'pending_approval')->count(),
-            'escalated' => Reservation::where('status', 'escalated')->count(),
-            'confirmed' => Reservation::where('status', 'confirmed')->count(),
-            'completed' => Reservation::where('status', 'completed')->count(),
+            'awaiting_confirmation' => Reservation::where('status', Reservation::STATUS_AWAITING_CONFIRMATION)->count(),
+            'confirmed' => Reservation::where('status', Reservation::STATUS_CONFIRMED)->count(),
+            'completed' => Reservation::where('status', Reservation::STATUS_COMPLETED)->count(),
+            'cancelled' => Reservation::where('status', Reservation::STATUS_CANCELLED)->count(),
         ];
 
         return view('manager.spaces', [

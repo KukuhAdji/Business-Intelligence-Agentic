@@ -11,6 +11,7 @@ use App\Models\ForecastRun;
 use App\Models\PartnershipInquiry;
 use App\Models\Reservation;
 use App\Services\PartnershipTriageService;
+use App\Services\ReservationBookingService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,14 +22,26 @@ class OwnerBusinessDecisionController extends Controller
 {
     public function __construct(
         private readonly PartnershipTriageService $triageService,
+        private readonly ReservationBookingService $bookingService,
     ) {}
 
     public function index(Request $request): View
     {
+        $this->bookingService->purgeExpiredUnconfirmedBookings();
+        $this->triageService->expireOverduePartnerships();
+
         $status = (string) $request->query('status', 'all');
 
         $query = PartnershipInquiry::query()->latest();
-        if ($status !== 'all') {
+        if ($status === 'pending' || $status === 'pending_decision') {
+            $query->whereIn('status', PartnershipInquiry::PENDING_OWNER_STATUSES);
+        } elseif ($status === 'approved') {
+            $query->whereIn('status', [
+                PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION,
+                PartnershipInquiry::STATUS_CONFIRMED,
+                PartnershipInquiry::STATUS_APPROVED,
+            ]);
+        } elseif ($status !== 'all') {
             $query->where('status', $status);
         }
         $inquiries = $query->get();
@@ -57,7 +70,7 @@ class OwnerBusinessDecisionController extends Controller
             ->values();
 
         $reservationsByDate = Reservation::query()
-            ->whereIn('status', ['pending_approval', 'confirmed'])
+            ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
             ->get()
             ->groupBy(fn (Reservation $r): string => $r->start_time->toDateString());
 
@@ -96,9 +109,11 @@ class OwnerBusinessDecisionController extends Controller
 
         $counts = [
             'all' => PartnershipInquiry::count(),
-            'pending' => PartnershipInquiry::whereIn('status', ['new', 'clarification_pending', 'pending_decision'])->count(),
-            'approved' => PartnershipInquiry::where('status', 'approved')->count(),
-            'rejected' => PartnershipInquiry::where('status', 'rejected')->count(),
+            'pending' => PartnershipInquiry::whereIn('status', PartnershipInquiry::PENDING_OWNER_STATUSES)->count(),
+            'awaiting_partner' => PartnershipInquiry::where('status', PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION)->count(),
+            'confirmed' => PartnershipInquiry::whereIn('status', [PartnershipInquiry::STATUS_CONFIRMED, PartnershipInquiry::STATUS_APPROVED])->count(),
+            'expired' => PartnershipInquiry::where('status', PartnershipInquiry::STATUS_EXPIRED)->count(),
+            'rejected' => PartnershipInquiry::where('status', PartnershipInquiry::STATUS_REJECTED)->count(),
         ];
 
         return view('owner.business-decisions', [
@@ -129,7 +144,7 @@ class OwnerBusinessDecisionController extends Controller
             $endTime = Carbon::parse("{$dateStr} {$validated['end_hour']}", config('app.timezone'));
         }
 
-        $updated = $this->triageService->decideFinal(
+        $result = $this->triageService->decideFinal(
             inquiry: $partnershipInquiry,
             actor: $request->user(),
             decision: $decision,
@@ -139,13 +154,23 @@ class OwnerBusinessDecisionController extends Controller
             rejectionReason: $validated['rejection_reason'] ?? null,
         );
 
-        $msg = $decision === 'approve'
-            ? "Kerja sama {$updated->inquiry_code} resmi disetujui dan ruang acara terkunci."
-            : "Kerja sama {$updated->inquiry_code} ditolak dan alasan telah dicatat ke memori agen.";
+        $updated = $result['inquiry'];
+
+        if ($decision === 'reject') {
+            return redirect()
+                ->route('owner.decisions.index')
+                ->with('success', "Kerja sama {$updated->inquiry_code} ditolak dan alasan telah dicatat ke memori agen.");
+        }
+
+        if ($result['email_sent']) {
+            return redirect()
+                ->route('owner.decisions.index')
+                ->with('success', "Kerja sama {$updated->inquiry_code} disetujui. Email konfirmasi (batas 2x24 jam) berhasil dikirim ke {$updated->contact_email}.");
+        }
 
         return redirect()
             ->route('owner.decisions.index')
-            ->with('success', $msg);
+            ->with('warning', "Kerja sama {$updated->inquiry_code} disetujui (batas konfirmasi 2x24 jam), namun pengiriman email SMTP ke {$updated->contact_email} gagal: ".($result['email_error'] ?? 'periksa konfigurasi SMTP.'));
     }
 
     public function updateRule(Request $request, BusinessRule $businessRule): RedirectResponse

@@ -15,12 +15,6 @@ class ReservationPolicy
 
     public function approve(User $user, Reservation $reservation): Response
     {
-        if ($reservation->tier >= 3) {
-            return $user->isOwner()
-                ? Response::allow()
-                : Response::deny('Reservasi Tingkat 3 hanya dapat diputuskan oleh Pemilik.');
-        }
-
         return ($user->isOwner() || $user->isManager())
             ? Response::allow()
             : Response::deny('Anda tidak memiliki izin untuk memproses reservasi ini.');
@@ -28,7 +22,9 @@ class ReservationPolicy
 
     public function reject(User $user, Reservation $reservation): Response
     {
-        return $this->approve($user, $reservation);
+        return ($user->isOwner() || $user->isManager())
+            ? Response::allow()
+            : Response::deny('Anda tidak memiliki izin untuk membatalkan reservasi ini.');
     }
 
     public function escalate(User $user, Reservation $reservation): Response

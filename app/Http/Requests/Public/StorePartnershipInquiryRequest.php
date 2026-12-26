@@ -19,7 +19,7 @@ class StorePartnershipInquiryRequest extends FormRequest
         return [
             'organization_name' => ['required', 'string', 'max:150'],
             'contact_name' => ['required', 'string', 'max:100'],
-            'contact_email' => ['nullable', 'email', 'max:120'],
+            'contact_email' => ['required', 'email:rfc', 'max:120'],
             'contact_phone' => ['required', 'string', 'max:40'],
             'event_title' => ['required', 'string', 'max:180'],
             'event_type' => ['required', 'string', 'in:community_screening,workshop,acoustic_night,pop_up_booth,corporate_meeting,other'],
@@ -41,6 +41,8 @@ class StorePartnershipInquiryRequest extends FormRequest
         return [
             'organization_name.required' => 'Nama organisasi atau komunitas wajib diisi.',
             'contact_name.required' => 'Nama penanggung jawab wajib diisi.',
+            'contact_email.required' => 'Email aktif wajib diisi agar notifikasi persetujuan Pemilik dan tombol konfirmasi 2x24 jam dapat dikirim.',
+            'contact_email.email' => 'Format alamat email tidak valid.',
             'contact_phone.required' => 'Nomor WhatsApp / telepon wajib diisi.',
             'event_title.required' => 'Judul acara atau kemitraan wajib diisi.',
             'requested_date.after_or_equal' => 'Tanggal acara minimal hari ini atau setelahnya.',

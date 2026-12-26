@@ -78,7 +78,7 @@ class OwnerCommandController extends Controller
             ->get();
 
         $pendingPartnerships = PartnershipInquiry::query()
-            ->whereIn('status', ['clarification_pending', 'pending_decision'])
+            ->whereIn('status', PartnershipInquiry::PENDING_OWNER_STATUSES)
             ->orderByDesc('fit_score')
             ->limit(5)
             ->get();

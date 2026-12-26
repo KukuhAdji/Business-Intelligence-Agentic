@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\AgentActionProposal;
 use App\Models\AgentAuditLog;
 use App\Models\AgentMemory;
-use App\Models\BusinessRule;
+use App\Models\AppNotification;
 use App\Models\CafeTable;
 use App\Models\Reservation;
 use App\Models\User;
@@ -18,6 +18,85 @@ use Illuminate\Validation\ValidationException;
 
 class ReservationBookingService
 {
+    public const CONFIRMATION_TTL_MINUTES = 10;
+
+    public function __construct(
+        private readonly AgenticEmailService $emailService,
+    ) {}
+
+    /**
+     * Permanently delete all unconfirmed bookings whose 10-minute email confirmation window has expired.
+     */
+    public function purgeExpiredUnconfirmedBookings(): int
+    {
+        $expired = Reservation::query()
+            ->where('status', Reservation::STATUS_AWAITING_CONFIRMATION)
+            ->whereNotNull('confirmation_expires_at')
+            ->where('confirmation_expires_at', '<=', now())
+            ->get();
+
+        if ($expired->isEmpty()) {
+            return 0;
+        }
+
+        $deletedCount = 0;
+
+        foreach ($expired as $item) {
+            DB::transaction(function () use ($item, &$deletedCount): void {
+                $locked = Reservation::query()
+                    ->whereKey($item->id)
+                    ->where('status', Reservation::STATUS_AWAITING_CONFIRMATION)
+                    ->whereNotNull('confirmation_expires_at')
+                    ->where('confirmation_expires_at', '<=', now())
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $locked) {
+                    return;
+                }
+
+                $bookingCode = $locked->booking_code;
+                $customerEmail = $locked->customer_email;
+                $tableId = $locked->table_id;
+                $expiredAt = $locked->confirmation_expires_at?->toIso8601String();
+
+                AgentActionProposal::query()
+                    ->where('proposal_type', 'reservation')
+                    ->where('ai_proposal_ref', 'ai-rsv-'.strtolower($bookingCode))
+                    ->where('status', AgentActionProposal::STATUS_PENDING_APPROVAL)
+                    ->update([
+                        'status' => AgentActionProposal::STATUS_REJECTED,
+                        'rejection_reason' => 'Dihapus otomatis oleh AI Agentic karena melewati batas konfirmasi email 10 menit.',
+                        'decided_at' => now(),
+                    ]);
+
+                $locked->delete();
+                $deletedCount++;
+
+                $this->recordAuditLog(
+                    toolName: 'agentic_auto_delete_expired_booking',
+                    actorType: 'agent',
+                    actorId: null,
+                    tier: 1,
+                    inputSummary: [
+                        'booking_code' => $bookingCode,
+                        'customer_email' => $customerEmail,
+                        'table_id' => $tableId,
+                        'expired_at' => $expiredAt,
+                    ],
+                    outputSummary: [
+                        'deleted' => true,
+                        'reason' => 'Tidak dikonfirmasi melalui email dalam batas waktu 10 menit.',
+                    ],
+                    status: 'success',
+                    executionMs: 10,
+                );
+            });
+        }
+
+        return $deletedCount;
+    }
+
     /**
      * Find available tables for the given time window and party size.
      *
@@ -29,8 +108,10 @@ class ReservationBookingService
         int $partySize,
         ?string $preferredArea = null,
     ): Collection {
+        $this->purgeExpiredUnconfirmedBookings();
+
         $busyTableIds = Reservation::query()
-            ->whereIn('status', ['pending_approval', 'confirmed'])
+            ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
             ->where('start_time', '<', $endTime)
             ->where('end_time', '>', $startTime)
             ->pluck('table_id');
@@ -82,7 +163,7 @@ class ReservationBookingService
                     'end_time' => $candidateEnd->toIso8601String(),
                     'date' => $candidateStart->toDateString(),
                     'time' => $candidateStart->format('H:i'),
-                    'label' => $candidateStart->translatedFormat('d M Y, H:i').'–'.$candidateEnd->format('H:i').' WIB',
+                    'label' => $candidateStart->translatedFormat('d M Y, H:i').'-'.$candidateEnd->format('H:i').' WIB',
                     'table_id' => $best->id,
                     'table_code' => $best->code,
                     'table_name' => $best->name,
@@ -99,55 +180,37 @@ class ReservationBookingService
     }
 
     /**
-     * Determine 3-tier routing rules for a reservation request.
+     * All available room bookings are immediately recorded by AI Agentic without Manager/Owner approval,
+     * requiring visitor email confirmation within 10 minutes.
      *
      * @return array{status: string, tier: int, auto_lock: bool, rule_label: string}
      */
     public function determineRouting(int $partySize, bool $isVip): array
     {
-        $maxAuto = (int) (BusinessRule::where('key', 'max_auto_party_size')->value('value')['guests'] ?? 6);
-
-        if ($isVip || $partySize > 15) {
-            return [
-                'status' => 'escalated',
-                'tier' => 2,
-                'auto_lock' => false,
-                'rule_label' => $isVip
-                    ? 'Tamu VIP: Eskalasi ke Manager (tanpa kunci otomatis)'
-                    : 'Grup > 15 orang: Eskalasi ke Manager (tanpa kunci otomatis)',
-            ];
-        }
-
-        if ($partySize > $maxAuto) {
-            return [
-                'status' => 'pending_approval',
-                'tier' => 2,
-                'auto_lock' => true,
-                'rule_label' => 'Grup 7-15 orang: Antrean Persetujuan Manager (Tingkat 2)',
-            ];
-        }
-
         return [
-            'status' => 'confirmed',
+            'status' => Reservation::STATUS_AWAITING_CONFIRMATION,
             'tier' => 1,
             'auto_lock' => true,
-            'rule_label' => "Grup <= {$maxAuto} orang: Terkunci Otomatis (Tingkat 1)",
+            'rule_label' => 'Dicatat Otomatis AI Agentic (Konfirmasi Email 10 Menit)',
         ];
     }
 
     /**
-     * Create a reservation with DB::transaction() + lockForUpdate() anti double-booking.
+     * Create a reservation with DB::transaction() + lockForUpdate() anti double-booking,
+     * then immediately send SMTP confirmation email (10-minute deadline) outside the transaction.
      *
      * @param  array{
      *     customer_name: string,
-     *     contact: string,
+     *     customer_email: string,
+     *     contact?: string|null,
      *     start_time: Carbon,
      *     end_time: Carbon,
      *     party_size: int,
      *     is_vip?: bool,
      *     table_id?: int|null,
      *     preferred_area?: string|null,
-     *     notes?: string|null
+     *     notes?: string|null,
+     *     preselected_menus?: array<int, array<string, mixed>>|null
      * }  $data
      * @return array{
      *     success: bool,
@@ -155,70 +218,41 @@ class ReservationBookingService
      *     reservation: ?Reservation,
      *     routing: array<string, mixed>,
      *     alternatives: array<int, array<string, mixed>>,
+     *     email_sent: bool,
+     *     email_error: ?string,
      *     message: string
      * }
      */
     public function createBooking(array $data): array
     {
         $startedAt = microtime(true);
+        $this->purgeExpiredUnconfirmedBookings();
+
         $partySize = (int) $data['party_size'];
         $isVip = (bool) ($data['is_vip'] ?? false);
         $startTime = $data['start_time'];
         $endTime = $data['end_time'];
-        $preferredArea = $data['preferred_area'] ?? null;
+        $preferredArea = $data['preferred_area'] ?? ($isVip ? 'meeting_corner' : null);
         $requestedTableId = isset($data['table_id']) ? (int) $data['table_id'] : null;
 
         $routing = $this->determineRouting($partySize, $isVip);
+        $plainToken = Str::random(48);
+        $tokenHash = hash('sha256', $plainToken);
+        $expiresAt = now()->addMinutes(self::CONFIRMATION_TTL_MINUTES);
 
         try {
-            $result = DB::transaction(function () use (
+            $txResult = DB::transaction(function () use (
                 $data,
                 $partySize,
-                $isVip,
                 $startTime,
                 $endTime,
                 $preferredArea,
                 $requestedTableId,
                 $routing,
+                $tokenHash,
+                $expiresAt,
                 $startedAt,
             ): array {
-                if (! $routing['auto_lock']) {
-                    // Escalated (> 15 pax or VIP): do NOT auto-lock table slot.
-                    // Attach largest reference table (e.g. MC-02) for record keeping;
-                    // status 'escalated' does not block other bookings.
-                    $refTable = $requestedTableId
-                        ? CafeTable::query()->find($requestedTableId)
-                        : CafeTable::query()->orderByDesc('capacity')->first();
-
-                    if (! $refTable) {
-                        return [
-                            'success' => false,
-                            'conflict' => false,
-                            'reservation' => null,
-                            'routing' => $routing,
-                            'alternatives' => [],
-                            'message' => 'Belum ada data meja terdaftar di sistem.',
-                        ];
-                    }
-
-                    $reservation = $this->persistReservationAndProposal(
-                        data: $data,
-                        table: $refTable,
-                        routing: $routing,
-                        startedAt: $startedAt,
-                    );
-
-                    return [
-                        'success' => true,
-                        'conflict' => false,
-                        'reservation' => $reservation,
-                        'routing' => $routing,
-                        'alternatives' => [],
-                        'message' => "Permintaan {$routing['rule_label']} dicatat dengan kode {$reservation->booking_code}. Store Manager akan menghubungi Anda untuk pengaturan ruang.",
-                    ];
-                }
-
-                // Auto-lock path (Tier 1 <= 6 or Tier 2 7-15): lock table row & check overlap
                 $lockedTable = $this->acquireLockedAvailableTable(
                     startTime: $startTime,
                     endTime: $endTime,
@@ -237,7 +271,7 @@ class ReservationBookingService
                         'reservation' => null,
                         'routing' => $routing,
                         'alternatives' => $alternatives,
-                        'message' => 'Maaf, meja yang sesuai pada jam tersebut sudah terisi. Silakan pilih slot alternatif yang tersedia.',
+                        'message' => 'Maaf, tidak ada ruangan tersedia yang memenuhi kapasitas dan jam tersebut. Silakan pilih jadwal alternatif atau sesuaikan kapasitas.',
                     ];
                 }
 
@@ -245,12 +279,10 @@ class ReservationBookingService
                     data: $data,
                     table: $lockedTable,
                     routing: $routing,
+                    tokenHash: $tokenHash,
+                    expiresAt: $expiresAt,
                     startedAt: $startedAt,
                 );
-
-                $msg = $reservation->status === 'confirmed'
-                    ? "Reservasi otomatis dikonfirmasi! Kode pemesanan Anda: {$reservation->booking_code} ({$lockedTable->name})."
-                    : "Reservasi masuk antrean persetujuan Store Manager (Tingkat 2). Kode pemesanan: {$reservation->booking_code} ({$lockedTable->name}).";
 
                 return [
                     'success' => true,
@@ -258,13 +290,10 @@ class ReservationBookingService
                     'reservation' => $reservation,
                     'routing' => $routing,
                     'alternatives' => [],
-                    'message' => $msg,
+                    'message' => '',
                 ];
             });
-
-            return $result;
         } catch (QueryException $e) {
-            // PostgreSQL exclusion constraint (23P01) fallback
             if ($e->getCode() === '23P01') {
                 $durationMinutes = max(60, (int) $startTime->diffInMinutes($endTime));
 
@@ -274,16 +303,145 @@ class ReservationBookingService
                     'reservation' => null,
                     'routing' => $routing,
                     'alternatives' => $this->suggestAlternativeSlots($startTime, $durationMinutes, $partySize, $preferredArea),
-                    'message' => 'Slot meja baru saja dipesan tamu lain. Silakan pilih slot alternatif di bawah ini.',
+                    'email_sent' => false,
+                    'email_error' => null,
+                    'message' => 'Slot meja baru saja dipesan tamu lain. Silakan pilih slot alternatif yang tersedia.',
                 ];
             }
 
             throw $e;
         }
+
+        if (! $txResult['success'] || ! $txResult['reservation']) {
+            return array_merge($txResult, [
+                'email_sent' => false,
+                'email_error' => null,
+            ]);
+        }
+
+        /** @var Reservation $reservation */
+        $reservation = $txResult['reservation'];
+
+        // Send SMTP email outside the database transaction to avoid holding table locks.
+        $emailResult = $this->emailService->sendBookingConfirmation($reservation, $plainToken);
+        $deadlineStr = $reservation->confirmation_expires_at
+            ?->timezone(config('app.timezone', 'Asia/Jakarta'))
+            ->format('H:i').' WIB';
+
+        $msg = $emailResult['sent']
+            ? "Booking {$reservation->booking_code} ({$reservation->table?->name}) berhasil dicatat. Email berisi kode booking dan tombol konfirmasi telah dikirim ke {$reservation->customer_email}. Segera konfirmasi dalam 10 menit (sebelum {$deadlineStr}) atau pemesanan dihapus otomatis oleh sistem."
+            : "Booking {$reservation->booking_code} ({$reservation->table?->name}) telah dicatat dengan batas konfirmasi 10 menit (sebelum {$deadlineStr}), namun pengiriman email SMTP ke {$reservation->customer_email} mengalami kendala teknis. Periksa pengaturan SMTP atau hubungi staf BRISE.";
+
+        return [
+            'success' => true,
+            'conflict' => false,
+            'reservation' => $reservation->fresh(['table']),
+            'routing' => $routing,
+            'alternatives' => [],
+            'email_sent' => $emailResult['sent'],
+            'email_error' => $emailResult['error'],
+            'message' => $msg,
+        ];
     }
 
     /**
-     * Confirm a pending/escalated reservation with lockForUpdate() overlap check.
+     * Confirm a reservation via 1-click email confirmation token within the 10-minute window.
+     *
+     * @return array{state: 'confirmed'|'already_confirmed'|'cancelled'|'expired', reservation: ?Reservation}
+     */
+    public function confirmByEmailToken(string $plainToken): array
+    {
+        $this->purgeExpiredUnconfirmedBookings();
+
+        $tokenHash = hash('sha256', trim($plainToken));
+
+        return DB::transaction(function () use ($tokenHash): array {
+            $reservation = Reservation::query()
+                ->with('table')
+                ->where('confirmation_token_hash', $tokenHash)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $reservation) {
+                return [
+                    'state' => 'expired',
+                    'reservation' => null,
+                ];
+            }
+
+            if ($reservation->status === Reservation::STATUS_CANCELLED) {
+                return [
+                    'state' => 'cancelled',
+                    'reservation' => $reservation,
+                ];
+            }
+
+            if (in_array($reservation->status, [Reservation::STATUS_CONFIRMED, Reservation::STATUS_COMPLETED], true)) {
+                return [
+                    'state' => 'already_confirmed',
+                    'reservation' => $reservation,
+                ];
+            }
+
+            if ($reservation->confirmation_expires_at && $reservation->confirmation_expires_at->isPast()) {
+                $bookingCode = $reservation->booking_code;
+                $customerEmail = $reservation->customer_email;
+                $reservation->delete();
+
+                $this->recordAuditLog(
+                    toolName: 'agentic_auto_delete_expired_booking',
+                    actorType: 'agent',
+                    actorId: null,
+                    tier: 1,
+                    inputSummary: ['booking_code' => $bookingCode, 'customer_email' => $customerEmail],
+                    outputSummary: ['deleted' => true, 'reason' => 'Tautan konfirmasi diakses melewati batas 10 menit.'],
+                    status: 'success',
+                    executionMs: 10,
+                );
+
+                return [
+                    'state' => 'expired',
+                    'reservation' => null,
+                ];
+            }
+
+            $reservation->update([
+                'status' => Reservation::STATUS_CONFIRMED,
+                'confirmed_at' => now(),
+            ]);
+
+            foreach ([User::ROLE_MANAGER, User::ROLE_OWNER] as $roleTarget) {
+                AppNotification::create([
+                    'recipient_id' => null,
+                    'role_target' => $roleTarget,
+                    'type' => 'booking_confirmed',
+                    'title' => "Reservasi Dikonfirmasi Tamu: {$reservation->booking_code}",
+                    'body' => "{$reservation->customer_name} ({$reservation->party_size} org) telah mengonfirmasi reservasi ruang {$reservation->table?->code} melalui email.",
+                    'action_url' => '/manager/operasional-ruang',
+                    'payload' => ['booking_code' => $reservation->booking_code],
+                ]);
+            }
+
+            $this->recordAuditLog(
+                toolName: 'booking_email_confirmed',
+                actorType: 'agent',
+                actorId: null,
+                tier: 1,
+                inputSummary: ['booking_code' => $reservation->booking_code, 'customer_email' => $reservation->customer_email],
+                outputSummary: ['status' => Reservation::STATUS_CONFIRMED],
+                status: 'success',
+                executionMs: 15,
+            );
+
+            return [
+                'state' => 'confirmed',
+                'reservation' => $reservation->fresh(['table']),
+            ];
+        });
+    }
+
+    /**
+     * Confirm a pending/escalated reservation manually by staff.
      */
     public function confirmReservation(Reservation $reservation, User $actor): Reservation
     {
@@ -296,7 +454,7 @@ class ReservationBookingService
             $hasConflict = Reservation::query()
                 ->where('table_id', $table->id)
                 ->where('id', '!=', $locked->id)
-                ->whereIn('status', ['pending_approval', 'confirmed'])
+                ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
                 ->where('start_time', '<', $locked->end_time)
                 ->where('end_time', '>', $locked->start_time)
                 ->lockForUpdate()
@@ -309,7 +467,8 @@ class ReservationBookingService
             }
 
             $locked->update([
-                'status' => 'confirmed',
+                'status' => Reservation::STATUS_CONFIRMED,
+                'confirmed_at' => $locked->confirmed_at ?? now(),
             ]);
 
             $this->syncLinkedProposal($locked->booking_code, AgentActionProposal::STATUS_EXECUTED, $actor);
@@ -323,7 +482,7 @@ class ReservationBookingService
                     'booking_code' => $locked->booking_code,
                     'table_code' => $table->code,
                 ],
-                outputSummary: ['status' => 'confirmed'],
+                outputSummary: ['status' => Reservation::STATUS_CONFIRMED],
                 status: 'success',
                 executionMs: (int) round((microtime(true) - $startedAt) * 1000),
             );
@@ -333,18 +492,18 @@ class ReservationBookingService
     }
 
     /**
-     * Reject or cancel a reservation and store rejection reason if applicable.
+     * Cancel a reservation (Manager or Owner) and send cancellation notification email.
      */
     public function rejectReservation(Reservation $reservation, User $actor, string $reason): Reservation
     {
         $startedAt = microtime(true);
 
-        return DB::transaction(function () use ($reservation, $actor, $reason, $startedAt): Reservation {
+        $cancelled = DB::transaction(function () use ($reservation, $actor, $reason, $startedAt): Reservation {
             $locked = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
-            $noteAppend = '[Ditolak/Dibatalkan: '.$reason.']';
+            $noteAppend = '[Dibatalkan oleh '.$actor->name.': '.$reason.']';
 
             $locked->update([
-                'status' => 'cancelled',
+                'status' => Reservation::STATUS_CANCELLED,
                 'notes' => trim(($locked->notes ? $locked->notes.' ' : '').$noteAppend),
             ]);
 
@@ -354,23 +513,29 @@ class ReservationBookingService
                 'category' => 'rejection_reason',
                 'reference_type' => 'reservation',
                 'reference_id' => $locked->id,
-                'content' => "Reservasi {$locked->booking_code} ({$locked->party_size} org) ditolak: {$reason}",
+                'content' => "Reservasi {$locked->booking_code} ({$locked->party_size} org) dibatalkan: {$reason}",
                 'created_by' => $actor->id,
             ]);
 
             $this->recordAuditLog(
-                toolName: 'reservation_reject',
+                toolName: 'reservation_cancel',
                 actorType: 'user',
                 actorId: $actor->id,
                 tier: $locked->tier,
-                inputSummary: ['booking_code' => $locked->booking_code],
-                outputSummary: ['status' => 'cancelled', 'reason' => $reason],
+                inputSummary: ['booking_code' => $locked->booking_code, 'actor_role' => $actor->role],
+                outputSummary: ['status' => Reservation::STATUS_CANCELLED, 'reason' => $reason],
                 status: 'success',
                 executionMs: (int) round((microtime(true) - $startedAt) * 1000),
             );
 
             return $locked->fresh(['table']);
         });
+
+        if (filled($cancelled->customer_email)) {
+            $this->emailService->sendBookingCancelled($cancelled, $reason);
+        }
+
+        return $cancelled;
     }
 
     /**
@@ -385,7 +550,7 @@ class ReservationBookingService
             $noteAppend = $note ? "[Eskalasi oleh {$actor->name}: {$note}]" : "[Eskalasi oleh {$actor->name}]";
 
             $locked->update([
-                'status' => 'escalated',
+                'status' => Reservation::STATUS_ESCALATED,
                 'tier' => 2,
                 'notes' => trim(($locked->notes ? $locked->notes.' ' : '').$noteAppend),
             ]);
@@ -396,7 +561,7 @@ class ReservationBookingService
                 actorId: $actor->id,
                 tier: 2,
                 inputSummary: ['booking_code' => $locked->booking_code],
-                outputSummary: ['status' => 'escalated'],
+                outputSummary: ['status' => Reservation::STATUS_ESCALATED],
                 status: 'success',
                 executionMs: (int) round((microtime(true) - $startedAt) * 1000),
             );
@@ -410,7 +575,7 @@ class ReservationBookingService
         return DB::transaction(function () use ($reservation, $actor): Reservation {
             $locked = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
             $locked->update([
-                'status' => 'completed',
+                'status' => Reservation::STATUS_COMPLETED,
                 'checked_in_at' => now(),
             ]);
 
@@ -450,7 +615,7 @@ class ReservationBookingService
 
             $conflict = Reservation::query()
                 ->where('table_id', $table->id)
-                ->whereIn('status', ['pending_approval', 'confirmed'])
+                ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
                 ->where('start_time', '<', $endTime)
                 ->where('end_time', '>', $startTime)
                 ->lockForUpdate()
@@ -473,7 +638,7 @@ class ReservationBookingService
         foreach ($candidates as $table) {
             $conflict = Reservation::query()
                 ->where('table_id', $table->id)
-                ->whereIn('status', ['pending_approval', 'confirmed'])
+                ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
                 ->where('start_time', '<', $endTime)
                 ->where('end_time', '>', $startTime)
                 ->lockForUpdate()
@@ -491,73 +656,62 @@ class ReservationBookingService
         array $data,
         CafeTable $table,
         array $routing,
+        string $tokenHash,
+        Carbon $expiresAt,
         float $startedAt,
     ): Reservation {
         $bookingCode = $this->generateBookingCode();
+        $customerEmail = strtolower(trim((string) ($data['customer_email'] ?? '')));
+        $contact = trim((string) ($data['contact'] ?? '')) ?: $customerEmail;
 
         $reservation = Reservation::create([
             'booking_code' => $bookingCode,
-            'user_id' => $data['user_id'] ?? null,
+            'user_id' => null,
             'customer_name' => $data['customer_name'],
-            'contact' => $data['contact'],
+            'contact' => $contact,
+            'customer_email' => $customerEmail !== '' ? $customerEmail : null,
             'table_id' => $table->id,
             'start_time' => $data['start_time'],
             'end_time' => $data['end_time'],
             'party_size' => (int) $data['party_size'],
-            'status' => $routing['status'],
-            'tier' => $routing['tier'],
+            'status' => Reservation::STATUS_AWAITING_CONFIRMATION,
+            'tier' => 1,
             'is_vip' => (bool) ($data['is_vip'] ?? false),
             'notes' => $data['notes'] ?? $routing['rule_label'],
             'preselected_menus' => $data['preselected_menus'] ?? null,
-            'confirmation_channel' => $data['confirmation_channel'] ?? 'web',
+            'confirmation_channel' => 'email_smtp',
+            'confirmation_token_hash' => $tokenHash,
+            'confirmation_expires_at' => $expiresAt,
         ]);
 
-        $proposalStatus = $routing['status'] === 'confirmed'
-            ? AgentActionProposal::STATUS_EXECUTED
-            : AgentActionProposal::STATUS_PENDING_APPROVAL;
-
-        $titlePrefix = match ($routing['status']) {
-            'confirmed' => 'Konfirmasi Otomatis Reservasi',
-            'escalated' => 'Eskalasi Reservasi VIP/Grup Besar',
-            default => 'Persetujuan Reservasi Grup',
-        };
-
-        AgentActionProposal::create([
-            'proposal_code' => 'PRP-'.now()->format('Ym').'-'.strtoupper(Str::random(4)),
-            'proposal_type' => 'reservation',
-            'tier' => $routing['tier'],
-            'status' => $proposalStatus,
-            'title' => "{$titlePrefix} {$bookingCode} ({$reservation->party_size} Orang)",
-            'summary' => $routing['rule_label'].": Meja {$table->code} ({$table->name}) pada ".$reservation->start_time->format('d M Y H:i').' WIB.',
-            'payload' => [
-                'booking_code' => $bookingCode,
-                'table_code' => $table->code,
-                'party_size' => $reservation->party_size,
-                'is_vip' => $reservation->is_vip,
-                'auto_lock' => $routing['auto_lock'],
-            ],
-            'confidence_level' => 'high_confidence',
-            'is_escalated_by_gate' => false,
-            'ai_proposal_ref' => 'ai-rsv-'.strtolower($bookingCode),
-            'executed_at' => $proposalStatus === AgentActionProposal::STATUS_EXECUTED ? now() : null,
-            'latency_ms' => max(1, (int) round((microtime(true) - $startedAt) * 1000)),
-        ]);
+        foreach ([User::ROLE_MANAGER, User::ROLE_OWNER] as $roleTarget) {
+            AppNotification::create([
+                'recipient_id' => null,
+                'role_target' => $roleTarget,
+                'type' => 'booking_new',
+                'title' => "Booking Baru {$bookingCode}: {$reservation->customer_name}",
+                'body' => "{$reservation->party_size} org di {$table->code} ({$reservation->start_time->translatedFormat('d M Y, H:i')} WIB). Menunggu konfirmasi email 10 menit (dapat dibatalkan kapan saja).",
+                'action_url' => '/manager/operasional-ruang',
+                'payload' => ['booking_code' => $bookingCode, 'customer_email' => $customerEmail],
+            ]);
+        }
 
         $this->recordAuditLog(
             toolName: 'reservation_booking_agent',
             actorType: 'agent',
             actorId: null,
-            tier: $routing['tier'],
+            tier: 1,
             inputSummary: [
                 'party_size' => $reservation->party_size,
                 'is_vip' => $reservation->is_vip,
+                'customer_email' => $customerEmail,
                 'start_time' => $reservation->start_time->toIso8601String(),
             ],
             outputSummary: [
                 'booking_code' => $bookingCode,
                 'table_code' => $table->code,
                 'status' => $reservation->status,
-                'auto_lock' => $routing['auto_lock'],
+                'confirmation_expires_at' => $expiresAt->toIso8601String(),
             ],
             status: 'success',
             executionMs: max(1, (int) round((microtime(true) - $startedAt) * 1000)),

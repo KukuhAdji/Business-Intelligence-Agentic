@@ -14,35 +14,33 @@ use App\Http\Controllers\Owner\OwnerBusinessDecisionController;
 use App\Http\Controllers\Owner\OwnerCommandController;
 use App\Http\Controllers\Owner\OwnerDashboardController;
 use App\Http\Controllers\Owner\OwnerStockAlertController;
+use App\Http\Controllers\PublicConfirmationController;
 use App\Http\Controllers\SupplierConfirmationController;
 use Illuminate\Support\Facades\Route;
 
-// Role 1: User Umum (Editorial Bistro & Customer Concierge)
+// Publik (Tanpa Login): Katalog, AI Barista, Booking Ruangan, & Pengajuan Kerja Sama
 Route::get('/', [CustomerPortalController::class, 'home'])->name('home');
 Route::get('/menu-ai', [CustomerPortalController::class, 'showMenuAi'])->name('customer.menu-ai');
 Route::post('/menu-ai/recommend', [CustomerPortalController::class, 'recommendMenuAi'])->name('customer.menu-ai.recommend');
 Route::get('/booking', [CustomerPortalController::class, 'showBooking'])->name('customer.booking');
 Route::post('/booking/chat', [CustomerPortalController::class, 'chatBooking'])->name('customer.booking.chat');
+Route::get('/booking/konfirmasi/{token}', [PublicConfirmationController::class, 'confirmBooking'])->name('booking.confirm');
 Route::get('/kerjasama', [CustomerPortalController::class, 'showPartnership'])->name('customer.partnership');
 Route::post('/kerjasama/chat', [CustomerPortalController::class, 'chatPartnership'])->name('customer.partnership.chat');
 Route::post('/kerjasama', [CustomerPortalController::class, 'storePartnership'])->name('customer.partnership.store');
+Route::get('/kerjasama/konfirmasi/{token}', [PublicConfirmationController::class, 'confirmPartnership'])->name('partnership.confirm');
 
 // Konfirmasi 1-Klik Mitra Stok Barang (Signed Token)
 Route::get('/mitra/konfirmasi/{token}', [SupplierConfirmationController::class, 'show'])->name('supplier.confirm.show');
 Route::post('/mitra/konfirmasi/{token}', [SupplierConfirmationController::class, 'respond'])->name('supplier.confirm.respond');
 
-// Autentikasi Ril (Zero Demo Mode)
+// Autentikasi Khusus Internal Staff (Manager & Pemilik)
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'authenticate'])->name('login.attempt');
-Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
-Route::post('/register', [AuthController::class, 'register'])->name('register.store');
-Route::get('/auth/google', [AuthController::class, 'redirectToGoogle'])->name('auth.google');
-Route::get('/auth/google/callback', [AuthController::class, 'handleGoogleCallback'])->name('auth.google.callback');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
-// Aktivitas User & Notifikasi Terautentikasi
-Route::middleware('auth')->group(function (): void {
-    Route::get('/aktivitas-saya', [CustomerPortalController::class, 'myActivity'])->name('customer.activity');
+// Notifikasi Internal Terautentikasi (Manager & Pemilik)
+Route::middleware(['auth', 'role:manager,owner'])->group(function (): void {
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
     Route::post('/notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');

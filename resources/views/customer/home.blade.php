@@ -146,7 +146,7 @@
                            name="q"
                            type="text"
                            placeholder="Ceritakan kopi atau camilan yang sedang Anda inginkan hari ini..."
-                           class="flex-1 min-h-11 bg-transparent px-3.5 py-2 text-sm text-ink placeholder:text-muted-mono/75 focus:outline-none">
+                           class="flex-1 min-h-11 bg-transparent rounded-xl px-3.5 py-2 text-sm text-ink placeholder:text-muted-mono/75 focus-visible:outline-2 focus-visible:outline-burgundy">
                     <button type="submit"
                             class="min-h-11 px-6 rounded-full bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] text-sm font-semibold tracking-wide transition-colors shrink-0">
                         Tanya AI Barista
@@ -486,27 +486,27 @@
             </div>
 
             <div class="bg-burgundy-tile text-[#F6F1E7] p-7 sm:p-8 flex flex-col justify-center space-y-5">
-                <p class="font-mono text-[10px] tracking-[0.16em] uppercase text-khaki">Alur Booking Ruangan</p>
+                <p class="font-mono text-[10px] tracking-[0.16em] uppercase text-khaki">Alur Booking &amp; Kerja Sama</p>
                 <div class="space-y-4">
                     <div class="flex items-start gap-3">
-                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">&le; 6 pax</span>
+                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">Tanpa Login</span>
                         <div>
-                            <p class="font-semibold text-sm">Terkunci Otomatis</p>
-                            <p class="text-xs text-[#F6F1E7]/85">Kode booking terbit langsung tanpa menunggu.</p>
+                            <p class="font-semibold text-sm">Isi Form &amp; Email Aktif</p>
+                            <p class="text-xs text-[#F6F1E7]/85">Cukup masukkan email aktif Anda tanpa perlu membuat akun.</p>
                         </div>
                     </div>
                     <div class="flex items-start gap-3 border-t border-[#F6F1E7]/15 pt-3.5">
-                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">7-15 pax</span>
+                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">10 Menit</span>
                         <div>
-                            <p class="font-semibold text-sm">Tinjauan Manager</p>
-                            <p class="text-xs text-[#F6F1E7]/85">Penataan meja grup dikonfirmasi Manager operasional.</p>
+                            <p class="font-semibold text-sm">Konfirmasi Booking via Email</p>
+                            <p class="text-xs text-[#F6F1E7]/85">Ruangan tersedia langsung dicatat AI Agentic; konfirmasi melalui email dalam 10 menit.</p>
                         </div>
                     </div>
                     <div class="flex items-start gap-3 border-t border-[#F6F1E7]/15 pt-3.5">
-                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">&gt; 15 / VIP</span>
+                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">2x24 Jam</span>
                         <div>
-                            <p class="font-semibold text-sm">Koordinasi Acara</p>
-                            <p class="text-xs text-[#F6F1E7]/85">Pengaturan ruang privat dan paket konsumsi khusus.</p>
+                            <p class="font-semibold text-sm">Kerja Sama Disetujui Pemilik</p>
+                            <p class="text-xs text-[#F6F1E7]/85">Email konfirmasi 2x24 jam dikirim otomatis setelah proposal disetujui Pemilik.</p>
                         </div>
                     </div>
                 </div>

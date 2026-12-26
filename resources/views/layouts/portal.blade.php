@@ -49,35 +49,24 @@
 
             <div class="flex items-center gap-2.5 shrink-0">
                 @auth
-                    @php
-                        $activeUser = auth()->user();
-                        $initials = collect(explode(' ', trim($activeUser->name)))
-                            ->filter()
-                            ->map(fn (string $part): string => mb_strtoupper(mb_substr($part, 0, 1)))
-                            ->take(2)
-                            ->implode('');
-                    @endphp
-                    @if ($activeUser->isInternalStaff())
-                        <a href="{{ route($activeUser->homeRouteName()) }}"
+                    @if (auth()->user()->isInternalStaff())
+                        <a href="{{ route(auth()->user()->homeRouteName()) }}"
                            class="inline-flex items-center gap-2 min-h-11 px-4 rounded-full bg-burgundy text-[#FAF7F1] hover:bg-burgundy-dark text-xs font-semibold transition-colors">
-                            <span>Dasbor {{ $activeUser->roleLabel() }}</span>
+                            <span>Dasbor {{ auth()->user()->roleLabel() }}</span>
                         </a>
+                        <form method="POST" action="{{ route('logout') }}" class="hidden sm:block">
+                            @csrf
+                            <button type="submit"
+                                    class="min-h-11 px-3.5 rounded-full border border-[#241A15]/15 bg-[#FAF7F1] hover:bg-sand text-xs font-medium text-ink transition-colors">
+                                Keluar
+                            </button>
+                        </form>
                     @else
-                        <a href="{{ route('customer.activity') }}"
-                           class="inline-flex items-center gap-2 min-h-11 px-3.5 rounded-full bg-ivory border border-[#241A15]/15 hover:border-burgundy text-xs font-semibold text-ink transition-colors">
-                            <span class="w-6 h-6 rounded-full bg-burgundy text-[#FAF7F1] flex items-center justify-center font-mono text-[10px]">
-                                {{ $initials ?: 'U' }}
-                            </span>
-                            <span class="hidden sm:inline">Aktivitas Saya</span>
+                        <a href="{{ route('login') }}"
+                           class="inline-flex items-center justify-center min-h-11 px-5 rounded-full bg-ink text-[#FAF7F1] hover:bg-burgundy text-xs font-semibold tracking-wide transition-colors">
+                            Masuk
                         </a>
                     @endif
-                    <form method="POST" action="{{ route('logout') }}" class="hidden sm:block">
-                        @csrf
-                        <button type="submit"
-                                class="min-h-11 px-3.5 rounded-full border border-[#241A15]/15 bg-[#FAF7F1] hover:bg-sand text-xs font-medium text-ink transition-colors">
-                            Keluar
-                        </button>
-                    </form>
                 @else
                     <a href="{{ route('login') }}"
                        class="inline-flex items-center justify-center min-h-11 px-5 rounded-full bg-ink text-[#FAF7F1] hover:bg-burgundy text-xs font-semibold tracking-wide transition-colors">
@@ -126,16 +115,18 @@
                 Kerja Sama
             </a>
             @auth
-                <a href="{{ route(auth()->user()->homeRouteName()) }}" @click="open = false"
-                   class="flex items-center min-h-11 px-3 rounded-xl font-semibold text-burgundy hover:bg-sand/60">
-                    {{ auth()->user()->isInternalStaff() ? 'Dasbor '.auth()->user()->roleLabel() : 'Aktivitas Saya' }}
-                </a>
-                <form method="POST" action="{{ route('logout') }}" class="pt-1">
-                    @csrf
-                    <button type="submit" class="w-full text-left flex items-center min-h-11 px-3 rounded-xl text-rose-800 hover:bg-rose-50 font-medium">
-                        Keluar
-                    </button>
-                </form>
+                @if (auth()->user()->isInternalStaff())
+                    <a href="{{ route(auth()->user()->homeRouteName()) }}" @click="open = false"
+                       class="flex items-center min-h-11 px-3 rounded-xl font-semibold text-burgundy hover:bg-sand/60">
+                        Dasbor {{ auth()->user()->roleLabel() }}
+                    </a>
+                    <form method="POST" action="{{ route('logout') }}" class="pt-1">
+                        @csrf
+                        <button type="submit" class="w-full text-left flex items-center min-h-11 px-3 rounded-xl text-rose-800 hover:bg-rose-50 font-medium">
+                            Keluar
+                        </button>
+                    </form>
+                @endif
             @endauth
         </nav>
     </header>

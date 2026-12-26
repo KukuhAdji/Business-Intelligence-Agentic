@@ -83,6 +83,10 @@
                            class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.decisions.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
                             <span>Keputusan &amp; Guardrail</span>
                         </a>
+                        <a href="{{ route('manager.spaces.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.spaces.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Operasional Ruang &amp; Booking</span>
+                        </a>
                         <a href="{{ route('owner.audit-log.index') }}"
                            class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('owner.audit-log.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
                             <span>Audit Log Permanen</span>
@@ -267,7 +271,7 @@
                 </p>
                 <button type="button"
                         onclick="window.location.reload()"
-                        class="min-h-9 px-3 rounded-lg border border-[#92400E]/30 bg-white hover:bg-amber-100 text-xs font-semibold text-[#92400E]">
+                        class="min-h-11 px-3.5 rounded-lg border border-[#92400E]/30 bg-white hover:bg-amber-100 text-xs font-semibold text-[#92400E]">
                     Coba Hubungkan Ulang
                 </button>
             </div>

@@ -20,8 +20,12 @@ use Throwable;
 
 class PartnershipTriageService
 {
+    public const CONFIRMATION_TTL_HOURS = 48;
+
     public function __construct(
         private readonly AiServiceInterface $aiService,
+        private readonly AgenticEmailService $emailService,
+        private readonly ReservationBookingService $bookingService,
     ) {}
 
     public function sanitizeText(?string $input, int $maxLength = 4000): string
@@ -39,7 +43,91 @@ class PartnershipTriageService
     }
 
     /**
-     * Store public partnership inquiry, run AI triage, and queue Tier 2 clarification proposal.
+     * Mark approved partnerships as expired when the 2x24h confirmation deadline has elapsed,
+     * and release any linked unconfirmed held room reservation.
+     */
+    public function expireOverduePartnerships(): int
+    {
+        $overdue = PartnershipInquiry::query()
+            ->where('status', PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION)
+            ->whereNotNull('confirmation_expires_at')
+            ->where('confirmation_expires_at', '<=', now())
+            ->get();
+
+        if ($overdue->isEmpty()) {
+            return 0;
+        }
+
+        $expiredCount = 0;
+
+        foreach ($overdue as $item) {
+            DB::transaction(function () use ($item, &$expiredCount): void {
+                $locked = PartnershipInquiry::query()
+                    ->whereKey($item->id)
+                    ->where('status', PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION)
+                    ->whereNotNull('confirmation_expires_at')
+                    ->where('confirmation_expires_at', '<=', now())
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $locked) {
+                    return;
+                }
+
+                $locked->update([
+                    'status' => PartnershipInquiry::STATUS_EXPIRED,
+                ]);
+
+                $lockedCode = is_array($locked->extracted_params)
+                    ? ($locked->extracted_params['locked_booking_code'] ?? null)
+                    : null;
+
+                if (is_string($lockedCode) && $lockedCode !== '') {
+                    Reservation::query()
+                        ->where('booking_code', $lockedCode)
+                        ->where('status', Reservation::STATUS_AWAITING_CONFIRMATION)
+                        ->delete();
+                }
+
+                AppNotification::create([
+                    'recipient_id' => null,
+                    'role_target' => User::ROLE_OWNER,
+                    'type' => 'partnership_expired',
+                    'title' => "Konfirmasi Kerja Sama Kedaluwarsa: {$locked->inquiry_code}",
+                    'body' => "{$locked->organization_name} tidak mengonfirmasi email dalam 2x24 jam. Status diubah menjadi kedaluwarsa dan slot ruang sementara dilepas.",
+                    'action_url' => '/owner/keputusan-bisnis',
+                    'payload' => ['inquiry_code' => $locked->inquiry_code],
+                ]);
+
+                AgentAuditLog::create([
+                    'tool_name' => 'agentic_auto_expire_partnership',
+                    'actor_type' => 'agent',
+                    'actor_id' => null,
+                    'tier' => 2,
+                    'input_summary' => [
+                        'inquiry_code' => $locked->inquiry_code,
+                        'organization_name' => $locked->organization_name,
+                        'contact_email' => $locked->contact_email,
+                    ],
+                    'output_summary' => [
+                        'status' => PartnershipInquiry::STATUS_EXPIRED,
+                        'released_booking_code' => $lockedCode,
+                    ],
+                    'status' => 'success',
+                    'execution_ms' => 10,
+                    'created_at' => now(),
+                ]);
+
+                $expiredCount++;
+            });
+        }
+
+        return $expiredCount;
+    }
+
+    /**
+     * Store public partnership inquiry immediately with status pending Owner confirmation,
+     * run AI fit triage, and notify Owner (email is sent ONLY after Owner approves).
      *
      * @param  array<string, mixed>  $validated
      * @return array{inquiry: PartnershipInquiry, ai_connected: bool, response_time_ms: int}
@@ -50,7 +138,7 @@ class PartnershipTriageService
 
         $orgName = $this->sanitizeText((string) ($validated['organization_name'] ?? ''), 150);
         $contactName = $this->sanitizeText((string) ($validated['contact_name'] ?? ''), 100);
-        $contactEmail = $this->sanitizeText((string) ($validated['contact_email'] ?? ''), 120);
+        $contactEmail = strtolower($this->sanitizeText((string) ($validated['contact_email'] ?? ''), 120));
         $contactPhone = $this->sanitizeText((string) ($validated['contact_phone'] ?? ''), 40);
         $eventTitle = $this->sanitizeText((string) ($validated['event_title'] ?? ''), 180);
         $eventType = $this->sanitizeText((string) ($validated['event_type'] ?? 'community_event'), 64);
@@ -88,19 +176,19 @@ class PartnershipTriageService
 
         $inquiry = PartnershipInquiry::create([
             'inquiry_code' => $this->generateInquiryCode(),
-            'user_id' => $userId,
+            'user_id' => null,
             'organization_name' => $orgName,
             'contact_name' => $contactName,
             'contact_email' => $contactEmail !== '' ? $contactEmail : null,
             'contact_phone' => $contactPhone,
             'event_title' => $eventTitle,
             'event_type' => $eventType !== '' ? $eventType : 'community_event',
-            'description' => $combinedDescription !== '' ? $combinedDescription : 'Pengajuan proposal kerja sama melalui halaman pelanggan.',
+            'description' => $combinedDescription !== '' ? $combinedDescription : 'Pengajuan proposal kerja sama melalui portal publik.',
             'requested_date' => $validated['requested_date'] ?? null,
             'guests_estimate' => isset($validated['guests_estimate']) ? (int) $validated['guests_estimate'] : null,
             'budget_idr' => isset($validated['budget_idr']) ? (int) $validated['budget_idr'] : null,
             'proposal_pdf_path' => $proposalPdfPath,
-            'status' => 'new',
+            'status' => PartnershipInquiry::STATUS_PENDING_DECISION,
             'extracted_params' => array_filter([
                 'space_needs' => $spaceNeeds !== '' ? $spaceNeeds : null,
                 'revenue_share_scheme' => $revenueShareScheme !== '' ? $revenueShareScheme : null,
@@ -113,7 +201,7 @@ class PartnershipTriageService
             'role_target' => User::ROLE_OWNER,
             'type' => 'partnership_new',
             'title' => "Pengajuan Kerja Sama Baru: {$inquiry->organization_name}",
-            'body' => "{$inquiry->event_title} ({$inquiry->guests_estimate} peserta) diajukan untuk {$inquiry->requested_date?->translatedFormat('d M Y')}.",
+            'body' => "{$inquiry->event_title} ({$inquiry->guests_estimate} peserta) diajukan untuk {$inquiry->requested_date?->translatedFormat('d M Y')}. Menunggu persetujuan Pemilik sebelum email konfirmasi 2x24 jam dikirim.",
             'action_url' => '/owner/keputusan-bisnis',
             'payload' => ['inquiry_code' => $inquiry->inquiry_code],
         ]);
@@ -143,31 +231,10 @@ class PartnershipTriageService
                     'fit_score' => $aiResult['fit_score'] ?? null,
                     'extracted_params' => $mergedParams,
                     'draft_reply' => $aiResult['draft_reply'] ?? null,
-                    'status' => 'clarification_pending',
-                ]);
-
-                // Queue Tier 2 clarification proposal
-                AgentActionProposal::create([
-                    'proposal_code' => 'PRP-'.now()->format('Ym').'-'.strtoupper(Str::random(4)),
-                    'proposal_type' => 'partnership_reply',
-                    'tier' => 2,
-                    'status' => AgentActionProposal::STATUS_PENDING_APPROVAL,
-                    'title' => "Balasan Klarifikasi Awal: {$inquiry->organization_name}",
-                    'summary' => "Draf balasan klarifikasi untuk {$inquiry->event_title} (Fit Score: ".number_format((float) ($inquiry->fit_score ?? 0), 1).'/100).',
-                    'payload' => [
-                        'inquiry_code' => $inquiry->inquiry_code,
-                        'recipient_email' => $inquiry->contact_email,
-                        'recipient_phone' => $inquiry->contact_phone,
-                        'draft_message' => (string) ($aiResult['draft_reply'] ?? ''),
-                        'fit_score' => $inquiry->fit_score,
-                    ],
-                    'confidence_level' => 'high_confidence',
-                    'is_escalated_by_gate' => false,
-                    'ai_proposal_ref' => (string) ($aiResult['ai_proposal_ref'] ?? 'ai-partner-'.$inquiry->id),
-                    'latency_ms' => (int) ($aiResult['latency_ms'] ?? 150),
+                    'status' => PartnershipInquiry::STATUS_PENDING_DECISION,
                 ]);
             }
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             $aiConnected = false;
         }
 
@@ -182,6 +249,7 @@ class PartnershipTriageService
                 'inquiry_code' => $inquiry->inquiry_code,
                 'event_type' => $inquiry->event_type,
                 'guests_estimate' => $inquiry->guests_estimate,
+                'contact_email' => $inquiry->contact_email,
             ],
             'output_summary' => [
                 'status' => $inquiry->status,
@@ -201,85 +269,12 @@ class PartnershipTriageService
     }
 
     /**
-     * Tier 2 action (Store Manager / Owner): send/approve clarification reply & escalate to Tier 3 Owner decision.
-     */
-    public function approveClarificationReply(PartnershipInquiry $inquiry, User $actor, string $replyMessage): PartnershipInquiry
-    {
-        $startedAt = microtime(true);
-        $cleanReply = $this->sanitizeText($replyMessage, 2500);
-
-        return DB::transaction(function () use ($inquiry, $actor, $cleanReply, $startedAt): PartnershipInquiry {
-            $locked = PartnershipInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
-
-            $locked->update([
-                'draft_reply' => $cleanReply,
-                'status' => 'pending_decision',
-            ]);
-
-            // Mark linked Tier 2 proposal as executed if exists
-            $replyProposal = AgentActionProposal::query()
-                ->where('proposal_type', 'partnership_reply')
-                ->where('status', AgentActionProposal::STATUS_PENDING_APPROVAL)
-                ->where('payload->inquiry_code', $locked->inquiry_code)
-                ->first();
-
-            if ($replyProposal) {
-                $replyProposal->update([
-                    'status' => AgentActionProposal::STATUS_EXECUTED,
-                    'edited_payload' => array_merge($replyProposal->payload ?? [], ['draft_message' => $cleanReply]),
-                    'decided_by' => $actor->id,
-                    'decided_at' => now(),
-                    'executed_at' => now(),
-                ]);
-            }
-
-            // Ensure Tier 3 final decision proposal exists for Owner
-            $hasDecisionProposal = AgentActionProposal::query()
-                ->where('proposal_type', 'partnership_decision')
-                ->where('status', AgentActionProposal::STATUS_PENDING_APPROVAL)
-                ->where('payload->inquiry_code', $locked->inquiry_code)
-                ->exists();
-
-            if (! $hasDecisionProposal) {
-                AgentActionProposal::create([
-                    'proposal_code' => 'PRP-'.now()->format('Ym').'-'.strtoupper(Str::random(4)),
-                    'proposal_type' => 'partnership_decision',
-                    'tier' => 3,
-                    'status' => AgentActionProposal::STATUS_PENDING_APPROVAL,
-                    'title' => "Keputusan Final Kemitraan: {$locked->organization_name}",
-                    'summary' => "Klarifikasi telah dikirim oleh {$actor->name}. Menunggu persetujuan akhir Owner untuk {$locked->event_title}.",
-                    'payload' => [
-                        'inquiry_code' => $locked->inquiry_code,
-                        'event_title' => $locked->event_title,
-                        'requested_date' => $locked->requested_date?->toDateString(),
-                        'guests_estimate' => $locked->guests_estimate,
-                        'fit_score' => $locked->fit_score,
-                    ],
-                    'confidence_level' => 'high_confidence',
-                    'is_escalated_by_gate' => false,
-                    'ai_proposal_ref' => 'ai-partner-decision-'.$locked->id,
-                    'latency_ms' => 50,
-                ]);
-            }
-
-            AgentAuditLog::create([
-                'tool_name' => 'partnership_clarification_reply',
-                'actor_type' => 'user',
-                'actor_id' => $actor->id,
-                'tier' => 2,
-                'input_summary' => ['inquiry_code' => $locked->inquiry_code],
-                'output_summary' => ['status' => 'pending_decision'],
-                'status' => 'success',
-                'execution_ms' => max(1, (int) round((microtime(true) - $startedAt) * 1000)),
-                'created_at' => now(),
-            ]);
-
-            return $locked->fresh();
-        });
-    }
-
-    /**
-     * Tier 3 action (Owner ONLY): Final approve (with optional room lock) or reject with reason.
+     * Tier 3 action (Owner ONLY):
+     * - Approve: transitions to approved_awaiting_confirmation, optionally holds room for 48h,
+     *   and sends SMTP email to applicant with 2x24h confirmation button.
+     * - Reject: transitions to rejected and stores rejection_reason in agent_memories.
+     *
+     * @return array{inquiry: PartnershipInquiry, email_sent: bool, email_error: ?string, held_reservation: ?Reservation}
      */
     public function decideFinal(
         PartnershipInquiry $inquiry,
@@ -289,22 +284,15 @@ class PartnershipTriageService
         ?Carbon $startTime = null,
         ?Carbon $endTime = null,
         ?string $rejectionReason = null,
-    ): PartnershipInquiry {
+    ): array {
         $startedAt = microtime(true);
 
-        return DB::transaction(function () use (
-            $inquiry,
-            $actor,
-            $decision,
-            $tableId,
-            $startTime,
-            $endTime,
-            $rejectionReason,
-            $startedAt,
-        ): PartnershipInquiry {
-            $locked = PartnershipInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
+        $this->bookingService->purgeExpiredUnconfirmedBookings();
+        $this->expireOverduePartnerships();
 
-            if ($decision === 'reject') {
+        if ($decision === 'reject') {
+            $updated = DB::transaction(function () use ($inquiry, $actor, $rejectionReason, $startedAt): PartnershipInquiry {
+                $locked = PartnershipInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
                 $reason = $this->sanitizeText((string) $rejectionReason, 1000);
                 if ($reason === '') {
                     throw ValidationException::withMessages([
@@ -313,7 +301,7 @@ class PartnershipTriageService
                 }
 
                 $locked->update([
-                    'status' => 'rejected',
+                    'status' => PartnershipInquiry::STATUS_REJECTED,
                     'extracted_params' => array_merge($locked->extracted_params ?? [], [
                         'rejection_reason' => $reason,
                         'decided_by' => $actor->name,
@@ -336,23 +324,47 @@ class PartnershipTriageService
                     'actor_id' => $actor->id,
                     'tier' => 3,
                     'input_summary' => ['inquiry_code' => $locked->inquiry_code, 'decision' => 'reject'],
-                    'output_summary' => ['status' => 'rejected', 'rejection_reason' => $reason],
+                    'output_summary' => ['status' => PartnershipInquiry::STATUS_REJECTED, 'rejection_reason' => $reason],
                     'status' => 'success',
                     'execution_ms' => max(1, (int) round((microtime(true) - $startedAt) * 1000)),
                     'created_at' => now(),
                 ]);
 
                 return $locked->fresh();
-            }
+            });
 
-            // Approve & optionally lock room schedule
+            return [
+                'inquiry' => $updated,
+                'email_sent' => false,
+                'email_error' => null,
+                'held_reservation' => null,
+            ];
+        }
+
+        $plainToken = Str::random(48);
+        $tokenHash = hash('sha256', $plainToken);
+        $expiresAt = now()->addHours(self::CONFIRMATION_TTL_HOURS);
+
+        [$updatedInquiry, $heldReservation] = DB::transaction(function () use (
+            $inquiry,
+            $actor,
+            $tableId,
+            $startTime,
+            $endTime,
+            $tokenHash,
+            $expiresAt,
+            $startedAt,
+        ): array {
+            $locked = PartnershipInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
+            $heldReservation = null;
             $lockedBookingCode = null;
+
             if ($tableId !== null && $startTime !== null && $endTime !== null) {
                 $table = CafeTable::query()->whereKey($tableId)->lockForUpdate()->firstOrFail();
 
                 $hasConflict = Reservation::query()
                     ->where('table_id', $table->id)
-                    ->whereIn('status', ['pending_approval', 'confirmed'])
+                    ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
                     ->where('start_time', '<', $endTime)
                     ->where('end_time', '>', $startTime)
                     ->lockForUpdate()
@@ -365,23 +377,30 @@ class PartnershipTriageService
                 }
 
                 $lockedBookingCode = 'RSV-'.strtoupper(Str::random(6));
-                Reservation::create([
+                $heldReservation = Reservation::create([
                     'booking_code' => $lockedBookingCode,
+                    'user_id' => null,
                     'customer_name' => "{$locked->organization_name} ({$locked->contact_name})",
                     'contact' => $locked->contact_phone,
+                    'customer_email' => $locked->contact_email,
                     'table_id' => $table->id,
                     'start_time' => $startTime,
                     'end_time' => $endTime,
                     'party_size' => max(1, (int) ($locked->guests_estimate ?? 10)),
-                    'status' => 'confirmed',
+                    'status' => Reservation::STATUS_AWAITING_CONFIRMATION,
                     'tier' => 3,
                     'is_vip' => true,
-                    'notes' => "Kunci ruang acara kemitraan {$locked->inquiry_code}: {$locked->event_title}",
+                    'notes' => "Ruang acara kemitraan {$locked->inquiry_code}: {$locked->event_title} (menunggu konfirmasi email mitra 2x24 jam)",
+                    'confirmation_channel' => 'email_smtp',
+                    'confirmation_expires_at' => $expiresAt,
                 ]);
+                $heldReservation->load('table');
             }
 
             $locked->update([
-                'status' => 'approved',
+                'status' => PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION,
+                'confirmation_token_hash' => $tokenHash,
+                'confirmation_expires_at' => $expiresAt,
                 'extracted_params' => array_merge($locked->extracted_params ?? [], array_filter([
                     'locked_booking_code' => $lockedBookingCode,
                     'decided_by' => $actor->name,
@@ -401,15 +420,141 @@ class PartnershipTriageService
                     'table_id' => $tableId,
                 ],
                 'output_summary' => [
-                    'status' => 'approved',
+                    'status' => PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION,
                     'locked_booking_code' => $lockedBookingCode,
+                    'confirmation_expires_at' => $expiresAt->toIso8601String(),
                 ],
                 'status' => 'success',
                 'execution_ms' => max(1, (int) round((microtime(true) - $startedAt) * 1000)),
                 'created_at' => now(),
             ]);
 
-            return $locked->fresh();
+            return [$locked->fresh(), $heldReservation];
+        });
+
+        // Send 2x24h confirmation SMTP email outside DB transaction.
+        $emailResult = $this->emailService->sendPartnershipApproval($updatedInquiry, $plainToken, $heldReservation);
+
+        return [
+            'inquiry' => $updatedInquiry->fresh(),
+            'email_sent' => $emailResult['sent'],
+            'email_error' => $emailResult['error'],
+            'held_reservation' => $heldReservation,
+        ];
+    }
+
+    /**
+     * Confirm an Owner-approved partnership via 1-click email token within the 2x24h window.
+     *
+     * @return array{state: 'confirmed'|'already_confirmed'|'expired'|'invalid', inquiry: ?PartnershipInquiry, reservation: ?Reservation}
+     */
+    public function confirmByEmailToken(string $plainToken): array
+    {
+        $this->expireOverduePartnerships();
+
+        $tokenHash = hash('sha256', trim($plainToken));
+
+        return DB::transaction(function () use ($tokenHash): array {
+            $inquiry = PartnershipInquiry::query()
+                ->where('confirmation_token_hash', $tokenHash)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $inquiry) {
+                return [
+                    'state' => 'invalid',
+                    'inquiry' => null,
+                    'reservation' => null,
+                ];
+            }
+
+            $lockedCode = is_array($inquiry->extracted_params)
+                ? ($inquiry->extracted_params['locked_booking_code'] ?? null)
+                : null;
+            $reservation = is_string($lockedCode) && $lockedCode !== ''
+                ? Reservation::query()->with('table')->where('booking_code', $lockedCode)->lockForUpdate()->first()
+                : null;
+
+            if (in_array($inquiry->status, [PartnershipInquiry::STATUS_CONFIRMED, PartnershipInquiry::STATUS_APPROVED], true)) {
+                return [
+                    'state' => 'already_confirmed',
+                    'inquiry' => $inquiry,
+                    'reservation' => $reservation,
+                ];
+            }
+
+            if ($inquiry->status === PartnershipInquiry::STATUS_EXPIRED || ($inquiry->confirmation_expires_at && $inquiry->confirmation_expires_at->isPast())) {
+                if ($inquiry->status !== PartnershipInquiry::STATUS_EXPIRED) {
+                    $inquiry->update(['status' => PartnershipInquiry::STATUS_EXPIRED]);
+                }
+                if ($reservation && $reservation->status === Reservation::STATUS_AWAITING_CONFIRMATION) {
+                    $reservation->delete();
+                    $reservation = null;
+                }
+
+                return [
+                    'state' => 'expired',
+                    'inquiry' => $inquiry->fresh(),
+                    'reservation' => null,
+                ];
+            }
+
+            if ($inquiry->status !== PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION) {
+                return [
+                    'state' => 'invalid',
+                    'inquiry' => $inquiry,
+                    'reservation' => $reservation,
+                ];
+            }
+
+            $inquiry->update([
+                'status' => PartnershipInquiry::STATUS_CONFIRMED,
+                'partner_confirmed_at' => now(),
+            ]);
+
+            if ($reservation && $reservation->status === Reservation::STATUS_AWAITING_CONFIRMATION) {
+                $reservation->update([
+                    'status' => Reservation::STATUS_CONFIRMED,
+                    'confirmed_at' => now(),
+                ]);
+                $reservation = $reservation->fresh(['table']);
+            }
+
+            foreach ([User::ROLE_OWNER, User::ROLE_MANAGER] as $roleTarget) {
+                AppNotification::create([
+                    'recipient_id' => null,
+                    'role_target' => $roleTarget,
+                    'type' => 'partnership_confirmed',
+                    'title' => "Kerja Sama Dikonfirmasi Mitra: {$inquiry->inquiry_code}",
+                    'body' => "{$inquiry->organization_name} ({$inquiry->event_title}) telah mengonfirmasi persetujuan kerja sama melalui email.",
+                    'action_url' => $roleTarget === User::ROLE_OWNER ? '/owner/keputusan-bisnis' : '/manager/operasional-ruang',
+                    'payload' => ['inquiry_code' => $inquiry->inquiry_code],
+                ]);
+            }
+
+            AgentAuditLog::create([
+                'tool_name' => 'partnership_email_confirmed',
+                'actor_type' => 'agent',
+                'actor_id' => null,
+                'tier' => 3,
+                'input_summary' => [
+                    'inquiry_code' => $inquiry->inquiry_code,
+                    'contact_email' => $inquiry->contact_email,
+                ],
+                'output_summary' => [
+                    'status' => PartnershipInquiry::STATUS_CONFIRMED,
+                    'booking_code' => $reservation?->booking_code,
+                ],
+                'status' => 'success',
+                'execution_ms' => 15,
+                'created_at' => now(),
+            ]);
+
+            return [
+                'state' => 'confirmed',
+                'inquiry' => $inquiry->fresh(),
+                'reservation' => $reservation,
+            ];
         });
     }
 

@@ -19,7 +19,8 @@ class ReservationChatRequest extends FormRequest
         return [
             'message' => ['required', 'string', 'max:1000'],
             'action' => ['nullable', 'string', 'in:chat,check_availability,book'],
-            'customer_name' => ['nullable', 'string', 'max:120'],
+            'customer_name' => ['nullable', 'required_if:action,book', 'string', 'max:120'],
+            'customer_email' => ['nullable', 'required_if:action,book', 'email:rfc', 'max:150'],
             'contact' => ['nullable', 'string', 'max:80'],
             'date' => ['nullable', 'date', 'after_or_equal:today'],
             'time' => ['nullable', 'date_format:H:i'],
@@ -34,6 +35,18 @@ class ReservationChatRequest extends FormRequest
             'preselected_menus.*.name' => ['required_with:preselected_menus', 'string', 'max:120'],
             'preselected_menus.*.qty' => ['required_with:preselected_menus', 'integer', 'min:1', 'max:50'],
             'preselected_menus.*.price_idr' => ['nullable', 'integer', 'min:0'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'customer_name.required_if' => 'Nama pemesan wajib diisi untuk mengunci jadwal.',
+            'customer_email.required_if' => 'Email aktif wajib diisi agar kode booking dan tombol konfirmasi dapat dikirim.',
+            'customer_email.email' => 'Format alamat email tidak valid.',
         ];
     }
 }

@@ -10,13 +10,23 @@ use App\Models\Reservation;
 use App\Models\SalesTransaction;
 use App\Models\StockAlert;
 use App\Models\SupplierOrder;
+use App\Services\PartnershipTriageService;
+use App\Services\ReservationBookingService;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
 class OwnerDashboardController extends Controller
 {
+    public function __construct(
+        private readonly ReservationBookingService $bookingService,
+        private readonly PartnershipTriageService $partnershipService,
+    ) {}
+
     public function index(): View
     {
+        $this->bookingService->purgeExpiredUnconfirmedBookings();
+        $this->partnershipService->expireOverduePartnerships();
+
         $latestRun = ForecastRun::query()
             ->where('status', 'completed')
             ->latest('run_at')

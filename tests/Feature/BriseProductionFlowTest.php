@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Contracts\AiServiceInterface;
+use App\Mail\BookingCancelledMail;
+use App\Mail\BookingConfirmationMail;
+use App\Mail\PartnershipApprovalMail;
 use App\Models\AgentAuditLog;
 use App\Models\BusinessRule;
 use App\Models\CafeTable;
@@ -22,8 +25,11 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -36,7 +42,7 @@ class BriseProductionFlowTest extends TestCase
 
     private User $manager;
 
-    private User $customer;
+    private User $legacyCustomer;
 
     private Supplier $primarySupplier;
 
@@ -58,6 +64,8 @@ class BriseProductionFlowTest extends TestCase
     {
         parent::setUp();
 
+        Mail::fake();
+
         Http::fake([
             '*/api/v1/health' => Http::response([
                 'status' => 'healthy',
@@ -70,6 +78,12 @@ class BriseProductionFlowTest extends TestCase
                 'extracted_preferences' => ['flavor' => 'creamy'],
                 'recommendations' => [],
                 'tool_steps' => ['Membaca menu aktif dari PostgreSQL'],
+            ], 200),
+            '*/api/v1/concierge/booking-chat' => Http::response([
+                'session_id' => 'test-booking',
+                'reply_text' => 'Ruang tersedia, silakan lengkapi nama dan email aktif Anda.',
+                'intent' => 'booking_guidance',
+                'extracted_slots' => [],
             ], 200),
             '*/api/v1/concierge/partnership' => Http::response([
                 'inquiry_id' => 1,
@@ -99,18 +113,21 @@ class BriseProductionFlowTest extends TestCase
             'name' => 'Pemilik BRISE',
             'email' => 'owner@brise-jember.id',
             'role' => User::ROLE_OWNER,
+            'password' => Hash::make('BriseOwner#2026!'),
         ]);
 
         $this->manager = User::factory()->create([
             'name' => 'Manajer Operasional',
             'email' => 'manager@brise-jember.id',
             'role' => User::ROLE_MANAGER,
+            'password' => Hash::make('BriseManager#2026!'),
         ]);
 
-        $this->customer = User::factory()->create([
-            'name' => 'Dina Pelanggan',
-            'email' => 'dina@example.com',
+        $this->legacyCustomer = User::factory()->create([
+            'name' => 'Pengunjung Lama',
+            'email' => 'lama@example.com',
             'role' => User::ROLE_USER,
+            'password' => Hash::make('Password123!'),
         ]);
 
         BusinessRule::create([
@@ -238,21 +255,26 @@ class BriseProductionFlowTest extends TestCase
         ]);
     }
 
-    public function test_1_three_role_rbac_isolation_and_owner_hard_gate(): void
+    public function test_1_staff_only_auth_rbac_isolation_and_visitor_login_removed(): void
     {
-        // Guest redirected to login on authenticated routes
-        foreach (['/aktivitas-saya', '/manager/dashboard', '/owner/dashboard'] as $uri) {
+        // Visitor registration and customer activity routes no longer exist.
+        $this->get('/register')->assertNotFound();
+        $this->post('/register', [])->assertNotFound();
+        $this->get('/aktivitas-saya')->assertNotFound();
+
+        // Non-staff user cannot authenticate on /login.
+        $this->post('/login', [
+            'email' => $this->legacyCustomer->email,
+            'password' => 'Password123!',
+        ])->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        // Guest redirected to login on staff routes.
+        foreach (['/manager/dashboard', '/owner/dashboard'] as $uri) {
             $this->get($uri)->assertRedirect('/login');
         }
 
-        // User Umum can register and access /aktivitas-saya, but gets 403 on Manager & Owner routes
-        $this->actingAs($this->customer)->get('/aktivitas-saya')->assertOk();
-        $this->actingAs($this->customer)->get('/manager/dashboard')->assertForbidden();
-        $this->actingAs($this->customer)->get('/manager/penjualan')->assertForbidden();
-        $this->actingAs($this->customer)->get('/owner/dashboard')->assertForbidden();
-        $this->actingAs($this->customer)->get('/owner/command-center')->assertForbidden();
-
-        // Manager accesses all 6 Manager pages, but receives strict 403 on all Owner routes
+        // Manager accesses all 6 Manager pages, but receives strict 403 on all Owner routes.
         foreach ([
             '/manager/dashboard',
             '/manager/penjualan',
@@ -274,7 +296,7 @@ class BriseProductionFlowTest extends TestCase
             $this->actingAs($this->manager)->get($ownerRoute)->assertForbidden();
         }
 
-        // Owner accesses all Owner & Manager routes
+        // Owner accesses all Owner & Manager routes including Operasional Ruang.
         foreach ([
             '/owner/dashboard',
             '/owner/command-center',
@@ -282,62 +304,65 @@ class BriseProductionFlowTest extends TestCase
             '/owner/keputusan-bisnis',
             '/owner/audit-log',
             '/manager/dashboard',
+            '/manager/operasional-ruang',
         ] as $route) {
             $this->actingAs($this->owner)->get($route)->assertOk();
         }
     }
 
-    public function test_2_customer_registration_booking_boundaries_anti_double_booking_and_partnership_pdf(): void
+    public function test_2_public_booking_smtp_10min_confirmation_auto_delete_and_staff_cancel(): void
     {
-        Storage::fake('public');
-
-        // Real customer registration creates 'user' role and redirects to /aktivitas-saya
-        $this->post('/register', [
-            'name' => 'Rani Pengunjung',
-            'email' => 'rani@example.com',
-            'phone' => '081355556666',
-            'password' => 'RahasiaBrise123!',
-            'password_confirmation' => 'RahasiaBrise123!',
-        ])->assertRedirect(route('customer.activity'));
-
-        $this->assertDatabaseHas('users', [
-            'email' => 'rani@example.com',
-            'role' => User::ROLE_USER,
-        ]);
-
-        // Public portal pages render cleanly and Menu AI endpoint returns DB-curated recommendations
+        // Public pages render cleanly without login.
         $this->get('/menu-ai')->assertOk()->assertSee('AI Barista BRISE Jember');
         $this->postJson(route('customer.menu-ai.recommend'), [
             'prompt' => 'Saya mau kopi creamy di bawah 35rb',
         ])->assertOk()->assertJsonPath('recommendations.0.sku', 'MNU-BRS-01');
-        $this->get('/booking')->assertOk();
-        $this->get('/kerjasama')->assertOk();
+        $this->get('/booking')->assertOk()->assertSee('Email Aktif');
 
-        // Booking boundaries & anti double-booking
-        $bookingService = app(ReservationBookingService::class);
         $date = now()->addDays(3)->toDateString();
 
-        $res6 = $bookingService->createBooking([
-            'user_id' => $this->customer->id,
-            'customer_name' => 'Kelompok 6',
-            'contact' => '081200000006',
-            'party_size' => 6,
-            'is_vip' => false,
-            'start_time' => Carbon::parse("{$date} 10:00:00"),
-            'end_time' => Carbon::parse("{$date} 12:00:00"),
-            'table_id' => $this->tableSmall->id,
-            'preselected_menus' => [['menu_id' => $this->signatureLatte->id, 'name' => 'BRISE Signature Latte', 'qty' => 2]],
-        ]);
-        $this->assertTrue($res6['success']);
-        $this->assertSame('confirmed', $res6['reservation']->status);
-        $this->assertSame(1, $res6['routing']['tier']);
-
-        // Overlapping booking on the exact same table is blocked
-        $conflict = $bookingService->createBooking([
-            'customer_name' => 'Kelompok Tabrakan',
-            'contact' => '081200000099',
+        // 1. Visitor submits booking without login -> AI Agentic immediately records & sends SMTP email.
+        $bookResp = $this->postJson(route('customer.booking.chat'), [
+            'message' => "Booking 4 orang tanggal {$date} jam 10:00",
+            'action' => 'book',
+            'date' => $date,
+            'time' => '10:00',
+            'duration_hours' => 2,
             'party_size' => 4,
-            'is_vip' => false,
+            'table_id' => $this->tableSmall->id,
+            'customer_name' => 'Kukuh Pengunjung',
+            'customer_email' => 'kukuhadji398@gmail.com',
+            'contact' => '081200000001',
+        ])->assertOk()
+            ->assertJsonPath('booking.status', Reservation::STATUS_AWAITING_CONFIRMATION)
+            ->assertJsonPath('booking.customer_email', 'kukuhadji398@gmail.com')
+            ->assertJsonPath('booking.email_sent', true);
+
+        $bookingCode = (string) $bookResp->json('booking.booking_code');
+        $reservation = Reservation::where('booking_code', $bookingCode)->firstOrFail();
+
+        // Confirmation deadline is ~10 minutes from now.
+        $this->assertTrue($reservation->confirmation_expires_at->between(now()->addMinutes(9), now()->addMinutes(11)));
+
+        // Capture sent confirmation URL from BookingConfirmationMail.
+        $capturedConfirmUrl = null;
+        Mail::assertSent(BookingConfirmationMail::class, function (BookingConfirmationMail $mail) use (&$capturedConfirmUrl, $bookingCode): bool {
+            if ($mail->hasTo('kukuhadji398@gmail.com') && $mail->reservation->booking_code === $bookingCode) {
+                $capturedConfirmUrl = $mail->confirmUrl;
+
+                return true;
+            }
+
+            return false;
+        });
+        $this->assertNotNull($capturedConfirmUrl);
+
+        // 2. Anti double-booking: overlapping booking on the same table while awaiting_confirmation is blocked.
+        $bookingService = app(ReservationBookingService::class);
+        $conflict = $bookingService->createBooking([
+            'customer_name' => 'Tamu Tabrakan',
+            'customer_email' => 'other@example.com',
+            'party_size' => 4,
             'start_time' => Carbon::parse("{$date} 11:00:00"),
             'end_time' => Carbon::parse("{$date} 13:00:00"),
             'table_id' => $this->tableSmall->id,
@@ -345,61 +370,74 @@ class BriseProductionFlowTest extends TestCase
         $this->assertFalse($conflict['success']);
         $this->assertTrue($conflict['conflict']);
 
-        // party_size=7 -> Tier 2 pending_approval; party_size=16 -> escalated
-        $res7 = $bookingService->createBooking([
-            'customer_name' => 'Kelompok 7',
-            'contact' => '081200000007',
-            'party_size' => 7,
-            'is_vip' => false,
-            'start_time' => Carbon::parse("{$date} 10:00:00"),
-            'end_time' => Carbon::parse("{$date} 12:00:00"),
-            'table_id' => $this->tableMedium->id,
-        ]);
-        $this->assertSame('pending_approval', $res7['reservation']->status);
+        // 3. Visitor clicks email confirmation button within 10 minutes -> exact confirmation message shown!
+        $this->get($capturedConfirmUrl)
+            ->assertOk()
+            ->assertSee('Reservasi anda telah dikonfirmasi')
+            ->assertSee($bookingCode);
 
-        $res16 = $bookingService->createBooking([
-            'customer_name' => 'Komunitas 16',
-            'contact' => '081200000016',
-            'party_size' => 16,
+        $this->assertSame(Reservation::STATUS_CONFIRMED, $reservation->fresh()->status);
+        $this->assertNotNull($reservation->fresh()->confirmed_at);
+
+        // 4. Manager or Owner can still cancel the confirmed booking via Cancel button (tombol batal).
+        $this->actingAs($this->manager)
+            ->post(route('manager.spaces.reject', $reservation), [
+                'rejection_reason' => 'Perawatan mendadak area indoor',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(Reservation::STATUS_CANCELLED, $reservation->fresh()->status);
+        Mail::assertSent(BookingCancelledMail::class, fn (BookingCancelledMail $m): bool => $m->hasTo('kukuhadji398@gmail.com'));
+
+        // 5. Large group (12 pax) also auto-recorded without Manager approval as long as room is available!
+        $res12 = $bookingService->createBooking([
+            'customer_name' => 'Rombongan 12',
+            'customer_email' => 'kukuhadji398@gmail.com',
+            'party_size' => 12,
             'is_vip' => false,
             'start_time' => Carbon::parse("{$date} 14:00:00"),
             'end_time' => Carbon::parse("{$date} 16:00:00"),
-            'table_id' => $this->tableVip->id,
+            'table_id' => $this->tableMedium->id,
         ]);
-        $this->assertSame('escalated', $res16['reservation']->status);
+        $this->assertTrue($res12['success']);
+        $this->assertSame(Reservation::STATUS_AWAITING_CONFIRMATION, $res12['reservation']->status);
 
-        // Partnership submission with PDF upload stores file and notifies Owner
-        $pdf = UploadedFile::fake()->create('proposal-acara.pdf', 120, 'application/pdf');
-        $this->actingAs($this->customer)
-            ->post(route('customer.partnership.store'), [
-                'organization_name' => 'Komunitas Desain Jember',
-                'contact_name' => 'Dina Pelanggan',
-                'contact_email' => 'dina@example.com',
-                'contact_phone' => '081355551111',
-                'event_title' => 'Diskusi Tipografi Kopi',
-                'event_type' => 'workshop',
-                'requested_date' => now()->addDays(10)->toDateString(),
-                'guests_estimate' => 25,
-                'budget_idr' => 3000000,
-                'space_needs' => 'VIP Room',
-                'description' => 'Acara workshop desain untuk 25 peserta dengan paket kopi.',
-                'proposal_file' => $pdf,
+        // 6. Auto-delete after 10 minutes without confirmation: AI Agentic permanently deletes booking!
+        $expiredReservation = $res12['reservation'];
+        $expiredCode = $expiredReservation->booking_code;
+        $expiredReservation->update(['confirmation_expires_at' => now()->subMinute()]);
+
+        Artisan::call('brise:cleanup-expired-confirmations');
+
+        $this->assertDatabaseMissing('reservations', ['booking_code' => $expiredCode]);
+        $this->assertDatabaseHas('agent_audit_logs', [
+            'tool_name' => 'agentic_auto_delete_expired_booking',
+            'actor_type' => 'agent',
+            'status' => 'success',
+        ]);
+
+        // Room MC-01 is immediately available again after auto-delete.
+        $rebooked = $bookingService->createBooking([
+            'customer_name' => 'Pengunjung Baru',
+            'customer_email' => 'kukuhadji398@gmail.com',
+            'party_size' => 12,
+            'start_time' => Carbon::parse("{$date} 14:00:00"),
+            'end_time' => Carbon::parse("{$date} 16:00:00"),
+            'table_id' => $this->tableMedium->id,
+        ]);
+        $this->assertTrue($rebooked['success']);
+
+        // Owner can also cancel any booking via Cancel button.
+        $this->actingAs($this->owner)
+            ->post(route('manager.spaces.reject', $rebooked['reservation']), [
+                'rejection_reason' => 'Dibatalkan oleh Pemilik untuk jadwal khusus',
             ])
-            ->assertRedirect(route('customer.partnership'));
-
-        $inquiry = PartnershipInquiry::first();
-        $this->assertNotNull($inquiry);
-        $this->assertNotNull($inquiry->proposal_pdf_path);
-        Storage::disk('public')->assertExists($inquiry->proposal_pdf_path);
-        $this->assertDatabaseHas('notifications', [
-            'role_target' => User::ROLE_OWNER,
-            'type' => 'partnership_new',
-        ]);
+            ->assertRedirect();
+        $this->assertSame(Reservation::STATUS_CANCELLED, $rebooked['reservation']->fresh()->status);
     }
 
     public function test_3_manager_sales_recording_bom_deduction_and_csv_batch_import(): void
     {
-        // Multi-item manual sale: 3 cups of BRISE Signature Latte -> deducts 54g beans & 450ml milk
         $this->actingAs($this->manager)
             ->post(route('manager.sales.store'), [
                 'payment_method' => 'qris',
@@ -420,7 +458,6 @@ class BriseProductionFlowTest extends TestCase
             'movement_type' => 'sale_deduction',
         ]);
 
-        // CSV batch preview & import (2 more cups)
         $csvContent = "sold_at,menu_sku,quantity,payment_method,discount_idr\n"
             .now()->toDateTimeString().",MNU-BRS-01,2,cash,0\n"
             .now()->toDateTimeString().",SKU-TIDAK-ADA,1,cash,0\n";
@@ -435,7 +472,6 @@ class BriseProductionFlowTest extends TestCase
             ->post(route('manager.sales.csv-import'))
             ->assertRedirect(route('manager.sales.index'));
 
-        // Additional 2 cups deducts 36g beans (1946 - 36 = 1910) & 300ml milk (4550 - 300 = 4250)
         $this->assertEquals(1910.0, (float) $this->coffeeBeans->fresh()->current_stock);
         $this->assertEquals(4250.0, (float) $this->milk->fresh()->current_stock);
     }
@@ -491,12 +527,10 @@ class BriseProductionFlowTest extends TestCase
             'confirmation_expires_at' => now()->addHours(72),
         ]);
 
-        // Manager cannot dispatch or switch supplier (403)
         $this->actingAs($this->manager)
             ->post(route('owner.stock-alerts.dispatch', $order))
             ->assertForbidden();
 
-        // Owner dispatches PO & views official printable PO document
         $this->actingAs($this->owner)
             ->post(route('owner.stock-alerts.dispatch', $order), ['note' => 'Prioritas pengiriman pagi'])
             ->assertRedirect();
@@ -506,7 +540,6 @@ class BriseProductionFlowTest extends TestCase
             ->assertOk()
             ->assertSee('PO-20261226-001');
 
-        // External Supplier opens signed link without login and confirms 1-click
         $this->get(route('supplier.confirm.show', $plainToken))
             ->assertOk()
             ->assertSee('PO-20261226-001');
@@ -518,7 +551,6 @@ class BriseProductionFlowTest extends TestCase
 
         $this->assertSame(SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER, $order->fresh()->status);
 
-        // Manager receives goods -> ingredient current_stock increases (+5000g -> 7000g) & alert resolved
         $this->actingAs($this->manager)
             ->post(route('manager.inventory.po.receive', $order))
             ->assertRedirect();
@@ -562,23 +594,20 @@ class BriseProductionFlowTest extends TestCase
         ];
 
         foreach ($scenarios as $setupFake) {
-            Cache::forget('brise.ai_health');
+            Cache::forget('brise.ai_health.fastapi');
             $this->app->forgetInstance(AiServiceInterface::class);
             $setupFake();
 
-            // Manager forecast view stays HTTP 200 and displays last DB run
             $this->actingAs($this->manager)
                 ->get(route('manager.forecasts.index'))
                 ->assertOk()
                 ->assertSee('NHITS-LAST-KNOWN');
 
-            // Triggering N-HiTS degrades cleanly (warning flash, no 500)
             $this->actingAs($this->manager)
                 ->post(route('manager.forecasts.run'), ['horizon_days' => 30])
                 ->assertRedirect()
                 ->assertSessionHas('warning');
 
-            // Owner Command Center stays HTTP 200 and degrades cleanly on command
             $this->actingAs($this->owner)
                 ->get(route('owner.command-center.index'))
                 ->assertOk();
@@ -592,30 +621,39 @@ class BriseProductionFlowTest extends TestCase
         }
     }
 
-    public function test_6_owner_partnership_decision_guardrail_update_and_immutable_audit_log(): void
+    public function test_6_partnership_pending_owner_then_48h_email_confirmation_expiry_and_audit_log(): void
     {
-        $inquiry = PartnershipInquiry::create([
-            'inquiry_code' => 'KMT-OWNER-01',
-            'organization_name' => 'Komunitas Film Jember',
-            'contact_name' => 'Bagas',
-            'contact_email' => 'bagas@film.id',
-            'contact_phone' => '081277776666',
-            'event_title' => 'Pemutaran Film Pendek',
-            'event_type' => 'community_screening',
+        Storage::fake('public');
+
+        // 1. Visitor submits partnership form WITHOUT login -> recorded as pending Owner confirmation, NO approval email sent yet.
+        $pdf = UploadedFile::fake()->create('proposal-unesa.pdf', 120, 'application/pdf');
+        $this->post(route('customer.partnership.store'), [
+            'organization_name' => 'Himpunan Mahasiswa UNESA',
+            'contact_name' => 'Kukuh Adji',
+            'contact_email' => 'kukuh.23103@mhs.unesa.ac.id',
+            'contact_phone' => '081355551111',
+            'event_title' => 'Workshop Desain Kopi & Branding',
+            'event_type' => 'workshop',
             'requested_date' => now()->addDays(6)->toDateString(),
             'guests_estimate' => 22,
             'budget_idr' => 3200000,
-            'description' => 'Screening film lokal dan bincang sutradara.',
-            'fit_score' => 89.0,
-            'status' => 'pending_decision',
-        ]);
+            'space_needs' => 'VIP Room',
+            'description' => 'Acara workshop desain dan diskusi komunitas mahasiswa dengan paket kopi.',
+            'proposal_file' => $pdf,
+        ])->assertRedirect(route('customer.partnership'));
 
-        // Manager cannot decide partnership or edit guardrails
+        $inquiry = PartnershipInquiry::firstOrFail();
+        $this->assertSame(PartnershipInquiry::STATUS_PENDING_DECISION, $inquiry->status);
+        $this->assertSame('kukuh.23103@mhs.unesa.ac.id', $inquiry->contact_email);
+        Storage::disk('public')->assertExists($inquiry->proposal_pdf_path);
+        Mail::assertNotSent(PartnershipApprovalMail::class);
+
+        // Manager cannot approve partnership (Owner-only Tier 3 hard-gate).
         $this->actingAs($this->manager)
             ->post(route('owner.decisions.partnership', $inquiry), ['decision' => 'approve'])
             ->assertForbidden();
 
-        // Owner approves partnership and locks VIP room
+        // 2. Owner approves partnership & prepares VIP room -> status becomes approved_awaiting_confirmation (48h) & SMTP email sent!
         $this->actingAs($this->owner)
             ->post(route('owner.decisions.partnership', $inquiry), [
                 'decision' => 'approve',
@@ -626,10 +664,72 @@ class BriseProductionFlowTest extends TestCase
             ])
             ->assertRedirect(route('owner.decisions.index'));
 
-        $this->assertSame('approved', $inquiry->fresh()->status);
-        $this->assertSame(1, Reservation::where('table_id', $this->tableVip->id)->where('status', 'confirmed')->count());
+        $inquiry->refresh();
+        $this->assertSame(PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION, $inquiry->status);
+        $this->assertTrue($inquiry->confirmation_expires_at->between(now()->addHours(47), now()->addHours(49)));
 
-        // Owner updates guardrail business rule
+        $heldCode = $inquiry->extracted_params['locked_booking_code'] ?? null;
+        $this->assertNotNull($heldCode);
+        $heldReservation = Reservation::where('booking_code', $heldCode)->firstOrFail();
+        $this->assertSame(Reservation::STATUS_AWAITING_CONFIRMATION, $heldReservation->status);
+
+        $partnerConfirmUrl = null;
+        Mail::assertSent(PartnershipApprovalMail::class, function (PartnershipApprovalMail $mail) use (&$partnerConfirmUrl, $inquiry): bool {
+            if ($mail->hasTo('kukuh.23103@mhs.unesa.ac.id') && $mail->inquiry->id === $inquiry->id) {
+                $partnerConfirmUrl = $mail->confirmUrl;
+
+                return true;
+            }
+
+            return false;
+        });
+        $this->assertNotNull($partnerConfirmUrl);
+
+        // 3. Applicant clicks confirmation button within 2x24h -> partnership & held room both become confirmed!
+        $this->get($partnerConfirmUrl)
+            ->assertOk()
+            ->assertSee('Pengajuan kerja sama Anda telah dikonfirmasi')
+            ->assertSee($inquiry->inquiry_code);
+
+        $this->assertSame(PartnershipInquiry::STATUS_CONFIRMED, $inquiry->fresh()->status);
+        $this->assertNotNull($inquiry->fresh()->partner_confirmed_at);
+        $this->assertSame(Reservation::STATUS_CONFIRMED, $heldReservation->fresh()->status);
+
+        // 4. Test 2x24h expiration: overdue unconfirmed partnership becomes expired and releases held room!
+        $overdueInquiry = PartnershipInquiry::create([
+            'inquiry_code' => 'PRT-OVERDUE-01',
+            'organization_name' => 'Komunitas Kedaluwarsa',
+            'contact_name' => 'Tester',
+            'contact_email' => 'kukuh.23103@mhs.unesa.ac.id',
+            'contact_phone' => '081200000011',
+            'event_title' => 'Acara Tidak Dikonfirmasi',
+            'event_type' => 'workshop',
+            'requested_date' => now()->addDays(9)->toDateString(),
+            'guests_estimate' => 15,
+            'description' => 'Pengujian batas waktu 2x24 jam kerja sama.',
+            'status' => PartnershipInquiry::STATUS_PENDING_DECISION,
+        ]);
+
+        $this->actingAs($this->owner)
+            ->post(route('owner.decisions.partnership', $overdueInquiry), [
+                'decision' => 'approve',
+                'lock_room' => 1,
+                'table_id' => $this->tableMedium->id,
+                'start_hour' => '15:00',
+                'end_hour' => '17:00',
+            ])
+            ->assertRedirect();
+
+        $overdueInquiry->refresh();
+        $overdueBookingCode = $overdueInquiry->extracted_params['locked_booking_code'];
+        $overdueInquiry->update(['confirmation_expires_at' => now()->subHour()]);
+
+        Artisan::call('brise:cleanup-expired-confirmations');
+
+        $this->assertSame(PartnershipInquiry::STATUS_EXPIRED, $overdueInquiry->fresh()->status);
+        $this->assertDatabaseMissing('reservations', ['booking_code' => $overdueBookingCode]);
+
+        // 5. Owner updates guardrail business rule.
         $rule = BusinessRule::where('key', 'plafon_po_idr')->firstOrFail();
         $this->actingAs($this->owner)
             ->put(route('owner.decisions.rules.update', $rule), [
@@ -640,7 +740,7 @@ class BriseProductionFlowTest extends TestCase
 
         $this->assertSame(18000000, (int) $rule->fresh()->value['amount']);
 
-        // Audit logs have strictly read-only GET routes and reject DELETE/PATCH
+        // 6. Audit logs remain strictly read-only.
         $auditRoutes = collect(Route::getRoutes()->getRoutes())
             ->filter(fn ($r): bool => str_contains($r->uri(), 'audit-log'));
 
