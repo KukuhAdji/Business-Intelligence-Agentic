@@ -46,8 +46,15 @@ class Settings(BaseSettings):
     whatsapp_api_token: str = ""
     whatsapp_phone_number_id: str = ""
 
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+
     resend_api_key: str = ""
-    mail_from_address: str = "operasional@brise-jember.id"
+    mail_from_address: str = "briseagent@gmail.com"
+    mail_from_name: str = "BRISE Agentic AI"
 
     def nvidia_fallback_model_list(self) -> list[str]:
         return [m.strip() for m in self.nvidia_fallback_models.split(",") if m.strip()]

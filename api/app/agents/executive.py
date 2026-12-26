@@ -4,19 +4,24 @@ import json
 import re
 import secrets
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 
+from app.agents.concierge import cleanup_expired_confirmations
 from app.agents.nvidia_agent_runtime import (
     generate_thread_title,
     run_nvidia_agentic_loop,
     sanitize_editorial_reply,
 )
 from app.agents.supply_chain import dispatch_supplier_po, evaluate_stock_alerts_and_orders
+from app.config import get_settings
 from app.db import create_notification, fetch_business_rules, record_audit_log
+from app.integrations.outreach import generate_confirmation_token, send_partnership_approval_email
 from app.llm import llm_client
+
+WIB = timezone(timedelta(hours=7))
 
 EXECUTIVE_SYSTEM_PROMPT = """Kamu adalah BRISE Executive Command Agent — asisten operasional agentic untuk Pemilik BRISE Coffee & Eatery Jember dengan akses baca data bisnis nyata (Mata) dan eksekusi aksi terverifikasi (Tangan).
 
@@ -478,15 +483,16 @@ def _tool_get_business_rules(conn: psycopg.Connection[dict[str, Any]]) -> dict[s
 
 
 def _tool_check_table_availability(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    cleanup_expired_confirmations(conn)
     party_size = max(1, int(args.get("party_size") or 2))
-    date_str = str(args.get("date") or datetime.now().strftime("%Y-%m-%d"))
+    date_str = str(args.get("date") or datetime.now(WIB).strftime("%Y-%m-%d"))
     time_str = str(args.get("time") or "18:00")
     area = str(args.get("area") or "").strip()
 
     try:
-        start_dt = datetime.strptime(f"{date_str[:10]} {time_str[:5]}", "%Y-%m-%d %H:%M")
+        start_dt = datetime.strptime(f"{date_str[:10]} {time_str[:5]}", "%Y-%m-%d %H:%M").replace(tzinfo=WIB)
     except ValueError:
-        start_dt = datetime.now() + timedelta(hours=2)
+        start_dt = datetime.now(WIB) + timedelta(hours=2)
     end_dt = start_dt + timedelta(hours=2)
 
     with conn.cursor() as cur:
@@ -498,7 +504,7 @@ def _tool_check_table_availability(conn: psycopg.Connection[dict[str, Any]], arg
               AND NOT EXISTS (
                   SELECT 1 FROM reservations r
                   WHERE r.table_id = t.id
-                    AND r.status IN ('confirmed', 'pending_approval')
+                    AND r.status IN ('awaiting_confirmation', 'pending_approval', 'confirmed')
                     AND r.start_time < %s
                     AND r.end_time > %s
               )
@@ -512,7 +518,7 @@ def _tool_check_table_availability(conn: psycopg.Connection[dict[str, Any]], arg
         tables = [dict(r) for r in cur.fetchall()]
 
     return {
-        "requested_slot": f"{start_dt.strftime('%Y-%m-%d %H:%M')} - {end_dt.strftime('%H:%M')}",
+        "requested_slot": f"{start_dt.strftime('%Y-%m-%d %H:%M')} - {end_dt.strftime('%H:%M')} WIB",
         "party_size": party_size,
         "available_tables": tables,
     }
@@ -672,10 +678,15 @@ def _tool_approve_partnership_and_lock_room(
     args: dict[str, Any],
     owner_id: int,
 ) -> dict[str, Any]:
+    cleanup_expired_confirmations(conn)
     code = str(args.get("inquiry_code") or "").strip().upper()
     lock_vip = bool(args.get("lock_vip_room", False))
     start_time_str = str(args.get("start_time") or "18:00")
     end_time_str = str(args.get("end_time") or "21:00")
+
+    settings = get_settings()
+    plain_token, token_hash, expires_at = generate_confirmation_token(ttl_hours=48)
+    confirm_url = f"{settings.web_app_url.rstrip('/')}/kerjasama/konfirmasi/{plain_token}"
 
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM partnership_inquiries WHERE UPPER(inquiry_code) = %s LIMIT 1", (code,))
@@ -688,15 +699,15 @@ def _tool_approve_partnership_and_lock_room(
         schedule_label: str | None = None
 
         if lock_vip:
-            target_date = inquiry.get("requested_date") or (datetime.now().date() + timedelta(days=2))
+            target_date = inquiry.get("requested_date") or (datetime.now(WIB).date() + timedelta(days=2))
             try:
                 start_h, start_m = [int(x) for x in start_time_str.split(":")[:2]]
                 end_h, end_m = [int(x) for x in end_time_str.split(":")[:2]]
             except ValueError:
                 start_h, start_m, end_h, end_m = 18, 0, 21, 0
 
-            start_dt = datetime(target_date.year, target_date.month, target_date.day, start_h, start_m)
-            end_dt = datetime(target_date.year, target_date.month, target_date.day, end_h, end_m)
+            start_dt = datetime(target_date.year, target_date.month, target_date.day, start_h, start_m, tzinfo=WIB)
+            end_dt = datetime(target_date.year, target_date.month, target_date.day, end_h, end_m, tzinfo=WIB)
             if end_dt <= start_dt:
                 end_dt = start_dt + timedelta(hours=3)
 
@@ -714,7 +725,7 @@ def _tool_approve_partnership_and_lock_room(
                     """
                     SELECT id FROM reservations
                     WHERE table_id = %s
-                      AND status IN ('pending_approval', 'confirmed')
+                      AND status IN ('awaiting_confirmation', 'pending_approval', 'confirmed')
                       AND start_time < %s
                       AND end_time > %s
                     FOR UPDATE
@@ -735,21 +746,23 @@ def _tool_approve_partnership_and_lock_room(
                 cur.execute(
                     """
                     INSERT INTO reservations
-                        (booking_code, user_id, customer_name, contact, table_id, start_time, end_time,
-                         party_size, status, tier, is_vip, notes, confirmation_channel, created_at, updated_at)
+                        (booking_code, user_id, customer_name, contact, customer_email, table_id, start_time, end_time,
+                         party_size, status, tier, is_vip, notes, confirmation_channel, confirmation_expires_at, created_at, updated_at)
                     VALUES
-                        (%s, %s, %s, %s, %s, %s, %s, %s, 'confirmed', 3, TRUE, %s, 'owner_command', NOW(), NOW())
+                        (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'awaiting_confirmation', 3, TRUE, %s, 'email_smtp', %s, NOW(), NOW())
                     """,
                     (
                         booking_code,
                         inquiry.get("user_id"),
                         f"{inquiry['organization_name']} ({inquiry['contact_name']})",
                         inquiry.get("contact_phone") or inquiry.get("contact_email") or "-",
+                        inquiry.get("contact_email"),
                         vip_table["id"],
                         start_dt,
                         end_dt,
                         max(2, int(inquiry.get("guests_estimate") or 12)),
-                        f"Dikunci oleh Executive Command Agent untuk {inquiry['inquiry_code']}: {inquiry['event_title']}",
+                        f"Ruang sementara kerja sama {inquiry['inquiry_code']}: {inquiry['event_title']} (menunggu konfirmasi email mitra 2x24 jam)",
+                        expires_at,
                     ),
                 )
                 locked_table = f"{vip_table['code']} · {vip_table['name']}"
@@ -761,13 +774,35 @@ def _tool_approve_partnership_and_lock_room(
         cur.execute(
             """
             UPDATE partnership_inquiries
-            SET status = 'approved',
+            SET status = 'approved_awaiting_confirmation',
+                confirmation_token_hash = %s,
+                confirmation_expires_at = %s,
                 extracted_params = %s::jsonb,
                 updated_at = NOW()
             WHERE id = %s
             """,
-            (json.dumps(params), inquiry["id"]),
+            (token_hash, expires_at, json.dumps(params), inquiry["id"]),
         )
+
+    email_status = "no_email"
+    email_detail: str | None = None
+    recipient_email = str(inquiry.get("contact_email") or "").strip()
+    if recipient_email:
+        email_status, email_detail = send_partnership_approval_email(
+            to_email=recipient_email,
+            inquiry=inquiry,
+            confirm_url=confirm_url,
+            expires_at=expires_at,
+            locked_table=locked_table,
+            schedule_label=schedule_label,
+            booking_code=booking_code,
+        )
+        if email_status == "sent":
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE partnership_inquiries SET approval_email_sent_at = NOW(), updated_at = NOW() WHERE id = %s",
+                    (inquiry["id"],),
+                )
 
     if booking_code and locked_table:
         create_notification(
@@ -775,7 +810,7 @@ def _tool_approve_partnership_and_lock_room(
             role_target="manager",
             notif_type="partnership_approved",
             title=f"Kerja Sama Disetujui Pemilik: {inquiry['organization_name']}",
-            body=f"Ruang {locked_table} dikunci ({booking_code}) untuk {inquiry['event_title']} ({schedule_label}).",
+            body=f"Ruang {locked_table} disiapkan ({booking_code}) untuk {inquiry['event_title']} ({schedule_label}). Menunggu konfirmasi email mitra 2x24 jam.",
             action_url="/manager/operasional-ruang",
             payload={"inquiry_code": inquiry["inquiry_code"], "booking_code": booking_code},
         )
@@ -787,7 +822,13 @@ def _tool_approve_partnership_and_lock_room(
         actor_id=owner_id,
         tier=3,
         input_summary={"inquiry_code": inquiry["inquiry_code"], "lock_vip_room": lock_vip},
-        output_summary={"status": "approved", "locked_table": locked_table, "booking_code": booking_code},
+        output_summary={
+            "status": "approved_awaiting_confirmation",
+            "locked_table": locked_table,
+            "booking_code": booking_code,
+            "email_status": email_status,
+            "recipient_email": recipient_email,
+        },
         status="success",
         execution_ms=5,
     )
@@ -800,9 +841,12 @@ def _tool_approve_partnership_and_lock_room(
         "booking_code": booking_code,
         "table": locked_table,
         "schedule": schedule_label,
+        "email_status": email_status,
+        "confirm_deadline_hours": 48,
         "message": (
-            f"Proposal {inquiry['inquiry_code']} disetujui"
-            + (f" dan ruang {locked_table} dikunci ({booking_code})." if booking_code else ".")
+            f"Proposal {inquiry['inquiry_code']} disetujui Pemilik"
+            + (f" dan ruang {locked_table} disiapkan ({booking_code})" if booking_code else "")
+            + f". Email konfirmasi 2x24 jam ke {recipient_email or 'mitra'}: {email_status}."
         ),
     }
 

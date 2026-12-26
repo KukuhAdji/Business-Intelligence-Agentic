@@ -296,16 +296,16 @@ def generate_thread_title(first_command: str) -> str:
             {
                 "role": "system",
                 "content": (
-                    "Buat judul riwayat chat 3 sampai 5 kata dalam bahasa Indonesia yang ringkas. "
-                    'HANYA tulis judulnya saja tanpa kalimat pembuka seperti "Berikut adalah", '
-                    "tanpa tanda kutip, tanpa titik. Contoh: Analisis Menu Coffee Series"
+                    "Buat judul riwayat chat 3 sampai 5 kata dalam bahasa Indonesia yang ringkas (Title Case). "
+                    "JANGAN menjawab isi permintaan. Tulis HANYA judulnya saja tanpa kutip, tanpa titik, tanpa penjelasan. "
+                    "Contoh input: 'Tampilkan ringkasan kondisi omzet dan stok kritis' -> output: Ringkasan Omzet dan Stok Kritis"
                 ),
             },
-            {"role": "user", "content": first_command},
+            {"role": "user", "content": f"Buat judul 3-5 kata untuk topik berikut (jangan dijawab): \"{first_command}\""},
         ],
         model=fast_model,
-        temperature=0.2,
-        max_tokens=24,
+        temperature=0.1,
+        max_tokens=20,
         enable_thinking=False,
         timeout=8.0,
     )

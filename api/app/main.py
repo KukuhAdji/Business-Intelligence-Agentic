@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import hashlib
+import logging
 import secrets
-from typing import Any
+from typing import Any, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.agents.concierge import (
+    cleanup_expired_confirmations,
     evaluate_partnership_proposal,
     handle_booking_chat_turn,
     handle_partnership_chat_turn,
@@ -36,10 +40,45 @@ from app.schemas import (
     SupplierWebhookRequest,
 )
 
+logger = logging.getLogger(__name__)
+
+
+async def _periodic_confirmation_cleanup() -> None:
+    """Autonomous background loop deleting unconfirmed bookings (>10m) and expiring partnerships (>48h)."""
+    while True:
+        try:
+            def _run_cleanup() -> dict[str, Any]:
+                with get_db() as conn:
+                    return cleanup_expired_confirmations(conn)
+
+            summary = await asyncio.to_thread(_run_cleanup)
+            if summary.get("deleted_bookings_count") or summary.get("expired_partnerships_count"):
+                logger.info("Agentic cleanup completed: %s", summary)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Agentic periodic cleanup skipped: %s", exc)
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    cleanup_task = asyncio.create_task(_periodic_confirmation_cleanup())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+
+
 app = FastAPI(
     title="BRISE-Agent BI FastAPI Service",
-    version="2.0.0",
+    version="2.1.0",
     description="Layanan Agentic AI dan Deep Learning N-HiTS 30 Hari untuk BRISE Coffee & Eatery Jember.",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(
@@ -132,6 +171,12 @@ def concierge_partnership_evaluate(payload: PartnershipEvaluateRequest) -> dict[
             inquiry_id=payload.inquiry_id,
             inquiry=payload.inquiry,
         )
+
+
+@app.post("/api/v1/concierge/cleanup-expired", dependencies=[Depends(verify_service_token)])
+def concierge_cleanup_expired() -> dict[str, Any]:
+    with get_db() as conn:
+        return cleanup_expired_confirmations(conn)
 
 
 @app.post("/api/v1/forecasts/run-nhits", dependencies=[Depends(verify_service_token)])

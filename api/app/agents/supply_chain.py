@@ -42,7 +42,7 @@ def run_nhits_forecast_30d(
             """
             SELECT DATE(start_time AT TIME ZONE 'Asia/Jakarta') AS d, SUM(party_size) AS pax
             FROM reservations
-            WHERE status IN ('confirmed', 'pending_approval')
+            WHERE status IN ('awaiting_confirmation', 'confirmed', 'pending_approval')
               AND start_time >= NOW() - INTERVAL '90 days'
             GROUP BY DATE(start_time AT TIME ZONE 'Asia/Jakarta')
             """

@@ -103,7 +103,7 @@ class LlmClient:
                     temperature=temperature,
                     max_tokens=700,
                     enable_thinking=False,
-                    timeout=20.0,
+                    timeout=12.0,
                 )
                 if 200 <= status < 300 and isinstance(data, dict):
                     choices = data.get("choices") or []

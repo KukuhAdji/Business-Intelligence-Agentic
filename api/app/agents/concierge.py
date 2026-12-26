@@ -2,13 +2,142 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 
-from app.db import record_audit_log
+from app.db import create_notification, record_audit_log
 from app.llm import llm_client
+
+WIB = timezone(timedelta(hours=7))
+
+
+def _clean_concierge_plain_text(text: str) -> str:
+    """Remove Markdown decorators and em dashes so plain-text concierge chat bubbles read naturally."""
+    cleaned = text or ""
+    cleaned = cleaned.replace("—", ", ").replace("–", "-")
+    cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
+    cleaned = re.sub(r"^\s*#{1,6}\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return cleaned.strip()
+
+
+def cleanup_expired_confirmations(conn: psycopg.Connection[dict[str, Any]]) -> dict[str, Any]:
+    """
+    Autonomous AI Agentic cleanup:
+    1) Permanently delete unconfirmed bookings whose 10-minute email confirmation deadline has elapsed.
+    2) Mark approved partnerships as expired if 2x24h confirmation deadline elapsed, and release any held room.
+    """
+    started = time.perf_counter()
+    deleted_bookings: list[dict[str, Any]] = []
+    expired_partnerships: list[dict[str, Any]] = []
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM reservations
+            WHERE status = 'awaiting_confirmation'
+              AND confirmation_expires_at IS NOT NULL
+              AND confirmation_expires_at <= NOW()
+            RETURNING id, booking_code, customer_name, customer_email, table_id, confirmation_expires_at
+            """
+        )
+        deleted_bookings = list(cur.fetchall())
+
+        for row in deleted_bookings:
+            ai_ref = f"ai-rsv-{str(row['booking_code']).lower()}"
+            cur.execute(
+                """
+                UPDATE agent_action_proposals
+                SET status = 'rejected',
+                    rejection_reason = 'Dihapus otomatis oleh AI Agentic karena tidak dikonfirmasi email dalam 10 menit.',
+                    decided_at = NOW(),
+                    updated_at = NOW()
+                WHERE ai_proposal_ref = %s AND status = 'pending_approval'
+                """,
+                (ai_ref,),
+            )
+
+        cur.execute(
+            """
+            UPDATE partnership_inquiries
+            SET status = 'expired', updated_at = NOW()
+            WHERE status = 'approved_awaiting_confirmation'
+              AND confirmation_expires_at IS NOT NULL
+              AND confirmation_expires_at <= NOW()
+            RETURNING id, inquiry_code, organization_name, contact_email, extracted_params
+            """
+        )
+        expired_partnerships = list(cur.fetchall())
+
+        for prt in expired_partnerships:
+            params = prt.get("extracted_params") or {}
+            locked_code = params.get("locked_booking_code") if isinstance(params, dict) else None
+            if locked_code:
+                cur.execute(
+                    """
+                    DELETE FROM reservations
+                    WHERE booking_code = %s AND status = 'awaiting_confirmation'
+                    """,
+                    (str(locked_code),),
+                )
+
+    elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
+
+    for row in deleted_bookings:
+        record_audit_log(
+            conn,
+            tool_name="agentic_auto_delete_expired_booking",
+            actor_type="agent",
+            actor_id=None,
+            tier=1,
+            input_summary={
+                "booking_code": row["booking_code"],
+                "customer_email": row.get("customer_email"),
+                "expired_at": str(row.get("confirmation_expires_at")),
+            },
+            output_summary={"deleted": True, "reason": "Tidak dikonfirmasi email dalam batas waktu 10 menit"},
+            status="success",
+            execution_ms=elapsed_ms,
+        )
+
+    for prt in expired_partnerships:
+        record_audit_log(
+            conn,
+            tool_name="agentic_auto_expire_partnership",
+            actor_type="agent",
+            actor_id=None,
+            tier=2,
+            input_summary={
+                "inquiry_code": prt["inquiry_code"],
+                "organization_name": prt["organization_name"],
+                "contact_email": prt.get("contact_email"),
+            },
+            output_summary={"status": "expired", "reason": "Tidak dikonfirmasi mitra dalam batas waktu 2x24 jam"},
+            status="success",
+            execution_ms=elapsed_ms,
+        )
+        create_notification(
+            conn,
+            role_target="owner",
+            notif_type="partnership_expired",
+            title=f"Konfirmasi Kerja Sama Kedaluwarsa: {prt['inquiry_code']}",
+            body=(
+                f"{prt['organization_name']} tidak menekan konfirmasi email dalam batas waktu 2x24 jam. "
+                "Status pengajuan diubah menjadi kedaluwarsa dan slot ruang sementara dilepas."
+            ),
+            action_url="/owner/keputusan-bisnis",
+            payload={"inquiry_code": prt["inquiry_code"]},
+        )
+
+    return {
+        "deleted_bookings_count": len(deleted_bookings),
+        "deleted_booking_codes": [str(r["booking_code"]) for r in deleted_bookings],
+        "expired_partnerships_count": len(expired_partnerships),
+        "expired_partnership_codes": [str(p["inquiry_code"]) for p in expired_partnerships],
+    }
 
 
 def recommend_menu_by_preference(
@@ -178,13 +307,15 @@ def recommend_menu_by_preference(
     llm_reply = llm_client.generate_text(
         system_prompt=(
             "Anda adalah AI Barista Concierge BRISE Coffee & Eatery Jember. "
-            "Jawab singkat, ramah, spesifik dalam Bahasa Indonesia tanpa em dash dan tanpa emoji. "
+            "Jawab singkat, ramah, spesifik dalam Bahasa Indonesia sebagai teks biasa (tanpa tanda bintang Markdown **, tanpa pagar ###, tanpa em dash, tanpa emoji). "
             "Hanya rekomendasikan menu yang ada pada daftar stok terverifikasi di bawah."
         ),
         user_prompt=f"Permintaan pelanggan: {prompt}\nMenu terverifikasi stok aktif:\n{menu_summary_text}",
     )
 
-    if not llm_reply:
+    if llm_reply:
+        llm_reply = _clean_concierge_plain_text(llm_reply)
+    else:
         names = ", ".join(m["name"] for m in selected[:3])
         llm_reply = (
             f"Berdasarkan referensi Anda, pilihan yang stok bahannya tersedia hari ini adalah {names}. "
@@ -222,38 +353,91 @@ def handle_booking_chat_turn(
     message: str,
     context: dict[str, Any],
 ) -> dict[str, Any]:
-    """Assist customer reservation conversation with table capacity awareness."""
+    """Assist customer reservation conversation with real-time table availability awareness."""
     started = time.perf_counter()
+    cleanup_expired_confirmations(conn)
+
     party_size = int(context.get("party_size") or 2)
     is_vip = bool(context.get("is_vip") or False)
     req_date = context.get("date")
     req_time = context.get("time")
+    duration_hours = max(1, min(6, int(context.get("duration_hours") or 2)))
+    preferred_area = str(context.get("preferred_area") or "").strip()
 
+    available_tables: list[dict[str, Any]] = []
+    slot_checked = False
     with conn.cursor() as cur:
-        cur.execute("SELECT code, name, capacity, area FROM tables WHERE status != 'maintenance' ORDER BY capacity")
-        tables = cur.fetchall()
+        if req_date and req_time:
+            try:
+                start_dt = datetime.strptime(f"{str(req_date)[:10]} {str(req_time)[:5]}", "%Y-%m-%d %H:%M").replace(tzinfo=WIB)
+                end_dt = start_dt + timedelta(hours=duration_hours)
+                slot_checked = True
+                sql = """
+                    SELECT t.code, t.name, t.capacity, t.area
+                    FROM tables t
+                    WHERE t.status != 'maintenance'
+                      AND t.capacity >= %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM reservations r
+                          WHERE r.table_id = t.id
+                            AND r.status IN ('awaiting_confirmation', 'pending_approval', 'confirmed')
+                            AND r.start_time < %s
+                            AND r.end_time > %s
+                      )
+                """
+                params: list[Any] = [party_size, end_dt, start_dt]
+                if preferred_area:
+                    sql += " AND t.area = %s"
+                    params.append(preferred_area)
+                elif is_vip:
+                    sql += " AND t.area = 'meeting_corner'"
+                sql += " ORDER BY t.capacity ASC"
+                cur.execute(sql, params)
+                available_tables = list(cur.fetchall())
+            except ValueError:
+                slot_checked = False
 
-    table_list = ", ".join(f"{t['code']} {t['name']} ({t['capacity']} org)" for t in tables)
+        if not slot_checked:
+            cur.execute(
+                "SELECT code, name, capacity, area FROM tables WHERE status != 'maintenance' AND capacity >= %s ORDER BY capacity",
+                (party_size,),
+            )
+            available_tables = list(cur.fetchall())
+
+    table_list = (
+        ", ".join(f"{t['code']} {t['name']} ({t['capacity']} org)" for t in available_tables)
+        if available_tables
+        else "Tidak ada ruang kosong yang memenuhi kapasitas pada slot tersebut"
+    )
     reply_text = llm_client.generate_text(
         system_prompt=(
             "Anda adalah Asisten Booking Ruangan BRISE Coffee & Eatery Jember. "
-            "Bantu tamu memilih area (Indoor AC, Outdoor Teras, Meeting Corner 10 pax, Meeting Corner VIP 16 pax) "
-            "dalam Bahasa Indonesia lugas tanpa emoji dan tanpa em dash."
+            "Bantu tamu memilih ruangan yang benar-benar tersedia sesuai data di bawah. "
+            "Jelaskan bahwa jika ruangan tersedia, pengunjung cukup mengisi nama dan email aktif lalu klik Kunci Jadwal Ruangan; "
+            "AI Agentic langsung mencatat booking dan mengirim email berisi kode booking serta tombol konfirmasi dengan batas waktu 10 menit (jika lewat 10 menit tidak dikonfirmasi, pemesanan dihapus otomatis). "
+            "Jawab sebagai teks biasa dalam Bahasa Indonesia yang jelas, tanpa tanda bintang Markdown **, tanpa pagar ###, tanpa emoji, dan tanpa em dash."
         ),
-        user_prompt=f"Pesan tamu: {message}\nParameter: {party_size} orang, VIP={is_vip}, tgl={req_date}, jam={req_time}\nRuang tersedia: {table_list}",
+        user_prompt=(
+            f"Pesan tamu: {message}\n"
+            f"Parameter: {party_size} orang, VIP={is_vip}, tgl={req_date}, jam={req_time}, durasi={duration_hours} jam\n"
+            f"Ruang tersedia terverifikasi DB: {table_list}"
+        ),
     )
 
-    if not reply_text:
-        if is_vip or party_size > 15:
+    if reply_text:
+        reply_text = _clean_concierge_plain_text(reply_text)
+    else:
+        if available_tables:
+            names = ", ".join(f"{t['code']} ({t['name']}, {t['capacity']} org)" for t in available_tables[:3])
             reply_text = (
-                f"Untuk rombongan {party_size} orang"
-                + (" (VIP)" if is_vip else "")
-                + ", permintaan Anda akan kami teruskan ke Manager operasional untuk pengaturan ruang khusus di Meeting Corner VIP."
+                f"Ruang tersedia untuk {party_size} orang: {names}. "
+                "Lengkapi nama pemesan dan email aktif Anda di panel kanan lalu klik Kunci Jadwal Ruangan. "
+                "Kode booking dan tombol konfirmasi akan langsung dikirim ke email Anda (batas konfirmasi 10 menit)."
             )
         else:
             reply_text = (
-                f"Kami memiliki area Indoor, Outdoor, dan Meeting Corner yang cocok untuk {party_size} orang. "
-                "Lengkapi nama dan nomor WhatsApp di panel kanan untuk mengunci jadwal Anda."
+                f"Mohon maaf, belum ada ruang kosong yang sesuai untuk {party_size} orang pada jadwal tersebut. "
+                "Silakan pilih jam alternatif atau sesuaikan jumlah tamu di panel kanan."
             )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -263,8 +447,8 @@ def handle_booking_chat_turn(
         actor_type="agent",
         actor_id=None,
         tier=1,
-        input_summary={"session_id": session_id, "party_size": party_size, "is_vip": is_vip},
-        output_summary={"intent": "booking_guidance"},
+        input_summary={"session_id": session_id, "party_size": party_size, "is_vip": is_vip, "slot_checked": slot_checked},
+        output_summary={"intent": "booking_guidance", "available_count": len(available_tables)},
         status="success",
         execution_ms=elapsed_ms,
     )
@@ -319,17 +503,20 @@ def handle_partnership_chat_turn(
         system_prompt=(
             "Anda adalah AI Partnership Concierge BRISE Coffee & Eatery Jember. "
             "Jelaskan kapasitas ruang (Meeting Corner A 10 pax, Meeting Corner VIP 16 pax, Outdoor Patio hingga 30 pax), "
-            "skema minimum order atau paket coffee break, dan panduan unggah PDF proposal di panel kanan. "
-            "Bahasa Indonesia sopan, lugas, tanpa emoji, tanpa em dash."
+            "skema minimum order atau paket coffee break, dan jelaskan alur pengajuan: isi formulir beserta email aktif di panel kanan, "
+            "pengajuan langsung dicatat dengan status menunggu konfirmasi Pemilik, dan setelah disetujui Pemilik, email konfirmasi dikirim dengan batas waktu 2x24 jam. "
+            "Jawab sebagai teks biasa dalam Bahasa Indonesia sopan dan lugas, tanpa tanda bintang Markdown **, tanpa pagar ###, tanpa emoji, dan tanpa em dash."
         ),
         user_prompt=f"Pertanyaan calon mitra: {message}\nInfo proyeksi tanggal: {crowd_note}\nEstimasi peserta: {guests}",
     )
 
-    if not reply:
+    if reply:
+        reply = _clean_concierge_plain_text(reply)
+    else:
         reply = (
             f"Terima kasih telah menghubungi BRISE Coffee & Eatery Jember. {crowd_note} "
             "Untuk acara komunitas atau workshop, tersedia Meeting Corner A (10 org), Meeting Corner VIP (16 org), dan Outdoor Patio (hingga 30 org) dengan skema paket konsumsi atau bagi hasil. "
-            "Silakan isi ringkasan acara dan unggah PDF proposal di panel kanan agar sistem menerbitkan nomor tiket evaluasi untuk Pemilik."
+            "Silakan isi formulir beserta email aktif dan unggah PDF proposal di panel kanan. Pengajuan langsung dicatat menunggu konfirmasi Pemilik, dan setelah disetujui, email konfirmasi dengan batas waktu 2x24 jam akan dikirim ke email Anda."
         )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
