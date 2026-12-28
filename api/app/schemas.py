@@ -50,6 +50,12 @@ class OwnerCommandRequest(BaseModel):
     context: dict[str, Any] = Field(default_factory=dict)
 
 
+class ManagerChatRequest(BaseModel):
+    manager_id: int
+    message: str = Field(..., min_length=2, max_length=1500)
+    context: dict[str, Any] = Field(default_factory=dict)
+
+
 class SupplierWebhookRequest(BaseModel):
     token: str = Field(..., min_length=16, max_length=256)
     decision: Literal["confirm", "reject"]

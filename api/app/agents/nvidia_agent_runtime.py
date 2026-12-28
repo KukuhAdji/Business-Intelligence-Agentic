@@ -328,11 +328,13 @@ def generate_thread_title(first_command: str) -> str:
 
 
 def format_tool_step_label(name: str, args: dict[str, Any], result: dict[str, Any]) -> str:
-    if name == "ask_owner_clarification":
-        return "[Klarifikasi] Menyiapkan pertanyaan konfirmasi untuk Pemilik"
-    if name == "recommend_next_actions":
+    if name in ("ask_owner_clarification", "ask_manager_clarification"):
+        target = "Manager" if "manager" in name else "Pemilik"
+        return f"[Klarifikasi] Menyiapkan pertanyaan konfirmasi untuk {target}"
+    if name in ("recommend_next_actions", "recommend_manager_followups"):
         count = int(result.get("count") or 0)
-        return f"[Rekomendasi] Menyiapkan {count} saran aksi lanjutan"
+        label = "saran pertanyaan lanjutan" if "manager" in name else "saran aksi lanjutan"
+        return f"[Rekomendasi] Menyiapkan {count} {label}"
 
     write_tools = {
         "dispatch_draft_supplier_orders",

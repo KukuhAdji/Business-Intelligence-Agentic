@@ -18,6 +18,7 @@ from app.agents.concierge import (
     recommend_menu_by_preference,
 )
 from app.agents.executive import execute_owner_command
+from app.agents.manager_assistant import execute_manager_chat
 from app.agents.supply_chain import (
     compose_owner_supplier_confirmed_message,
     dispatch_supplier_po,
@@ -32,6 +33,7 @@ from app.schemas import (
     BookingChatRequest,
     DispatchPoRequest,
     EvaluateAlertsRequest,
+    ManagerChatRequest,
     MenuRecommendRequest,
     OwnerCommandRequest,
     PartnershipChatRequest,
@@ -241,6 +243,17 @@ def owner_command(payload: OwnerCommandRequest) -> dict[str, Any]:
             conn,
             owner_id=payload.owner_id,
             command=payload.command,
+            context=payload.context,
+        )
+
+
+@app.post("/api/v1/manager/chat", dependencies=[Depends(verify_service_token)])
+def manager_chat(payload: ManagerChatRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        return execute_manager_chat(
+            conn,
+            manager_id=payload.manager_id,
+            message=payload.message,
             context=payload.context,
         )
 
