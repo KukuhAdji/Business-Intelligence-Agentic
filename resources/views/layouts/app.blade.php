@@ -103,6 +103,10 @@
                            class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.dashboard') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
                             <span>Ringkasan Operasional</span>
                         </a>
+                        <a href="{{ route('manager.assistant.index') }}"
+                           class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.assistant.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
+                            <span>Asisten AI Operasional</span>
+                        </a>
                         <a href="{{ route('manager.sales.index') }}"
                            class="flex items-center gap-3 min-h-11 px-3 rounded-xl transition {{ request()->routeIs('manager.sales.*') ? 'bg-burgundy text-[#F6F1E7] font-semibold border border-khaki/25' : 'text-[#F6F1E7]/80 hover:bg-[#F6F1E7]/8 hover:text-[#F6F1E7]' }}">
                             <span>Penjualan &amp; Impor CSV</span>

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CustomerPortalController;
+use App\Http\Controllers\Manager\ManagerAssistantController;
 use App\Http\Controllers\Manager\ManagerDashboardController;
 use App\Http\Controllers\Manager\ManagerForecastController;
 use App\Http\Controllers\Manager\ManagerInventoryController;
@@ -52,6 +53,11 @@ Route::prefix('manager')
     ->middleware(['auth', 'role:manager,owner'])
     ->group(function (): void {
         Route::get('/dashboard', [ManagerDashboardController::class, 'index'])->name('dashboard');
+
+        Route::get('/asisten-ai', [ManagerAssistantController::class, 'index'])->name('assistant.index');
+        Route::post('/asisten-ai/chat', [ManagerAssistantController::class, 'chat'])->name('assistant.chat');
+        Route::patch('/asisten-ai/threads/{threadId}', [ManagerAssistantController::class, 'renameThread'])->name('assistant.threads.rename');
+        Route::delete('/asisten-ai/threads/{threadId}', [ManagerAssistantController::class, 'deleteThread'])->name('assistant.threads.delete');
 
         Route::get('/penjualan', [ManagerSalesController::class, 'index'])->name('sales.index');
         Route::post('/penjualan', [ManagerSalesController::class, 'store'])->name('sales.store');

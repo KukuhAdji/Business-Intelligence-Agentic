@@ -62,6 +62,12 @@ interface AiServiceInterface
     public function executeOwnerCommand(int $ownerId, string $command, array $context = []): array;
 
     /**
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    public function executeManagerChat(int $managerId, string $message, array $context = []): array;
+
+    /**
      * @param  'approve'|'edit'|'reject'  $decision
      * @param  array<string, mixed>|null  $editedPayload
      * @return array<string, mixed>

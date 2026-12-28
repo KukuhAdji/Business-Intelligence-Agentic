@@ -174,6 +174,21 @@ class HttpAiService implements AiServiceInterface
         ], timeoutOverride: max($this->commandTimeoutSeconds, $this->timeoutSeconds));
     }
 
+    public function executeManagerChat(int $managerId, string $message, array $context = []): array
+    {
+        return $this->execute('post', '/api/v1/manager/chat', [
+            'manager_id' => $managerId,
+            'message' => $message,
+            'context' => $context,
+        ], fn (): array => [
+            'intent' => 'service_unavailable',
+            'status' => 'failed',
+            'tool_steps' => ['Menghubungi layanan Asisten Operasional AI FastAPI (gagal terhubung)'],
+            'reply_text' => 'Layanan AI FastAPI sedang tidak terhubung sehingga pertanyaan belum dapat diproses oleh asisten. Periksa koneksi FastAPI lalu coba lagi.',
+            'execution_result' => ['role_scope' => 'manager_read_only'],
+        ], timeoutOverride: max($this->commandTimeoutSeconds, $this->timeoutSeconds));
+    }
+
     public function resumeProposalDecision(
         string $aiProposalRef,
         string $decision,
