@@ -1,16 +1,16 @@
 @extends('layouts.app')
 
 @section('title', 'Keputusan Bisnis & Guardrail AI')
-@section('header', 'Keputusan Kerja Sama Acara & Kebijakan Guardrail AI')
+@section('header', 'Keputusan Kerja Sama Bisnis & Kebijakan Guardrail AI')
 
 @section('content')
 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-    {{-- Left Column (7/12): Strategic Partnership Decisions (Tier 3 Owner Only) --}}
+    {{-- Left Column (7/12): Strategic Business Partnership Decisions (Tier 3 Owner Only) --}}
     <section class="lg:col-span-7 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-                <h2 class="font-serif text-xl font-semibold text-ink">Keputusan Kerja Sama Acara (Tier 3)</h2>
-                <p class="text-xs text-muted-mono">Bandingkan skor kecocokan dan proyeksi keramaian tanggal N-HiTS sebelum mengunci ruang acara.</p>
+                <h2 class="font-serif text-xl font-semibold text-ink">Keputusan Kerja Sama Bisnis (Tier 3)</h2>
+                <p class="text-xs text-muted-mono">Tinjau proposal Sponsorship, Mitra Supplier, Investor, dan Open Tenant beserta skor evaluasi awal sebelum menyetujui.</p>
             </div>
             <div class="flex flex-wrap gap-1.5">
                 @foreach ([
@@ -36,6 +36,22 @@
                 $dateKey = $inq->requested_date?->toDateString();
                 $crowd = $dateKey ? ($crowdProjections[$dateKey] ?? null) : null;
                 $params = is_array($inq->extracted_params) ? $inq->extracted_params : [];
+                $bizDetails = $inq->businessDetails();
+                $bizLabelMap = [
+                    'sponsorship_tier' => 'Paket Sponsorship',
+                    'brand_benefit' => 'Benefit Brand',
+                    'target_audience' => 'Target Audiens',
+                    'supply_category' => 'Kategori Pasok',
+                    'unit_price_range' => 'Kisaran Harga',
+                    'moq_and_capacity' => 'MOQ & Kapasitas',
+                    'lead_time_days' => 'Lead Time (hari)',
+                    'investment_scheme' => 'Skema Investasi',
+                    'expected_roi' => 'Ekspektasi ROI',
+                    'investor_background' => 'Profil Investor',
+                    'tenant_product_type' => 'Produk Tenant',
+                    'booth_size_needs' => 'Ukuran Booth / Listrik',
+                    'operational_hours' => 'Jam Operasional',
+                ];
                 $statusBadge = match ($inq->status) {
                     'confirmed', 'approved' => ['Terkonfirmasi Mitra', 'bg-[#ECFDF5] text-[#065F46]'],
                     'approved_awaiting_confirmation' => ['Disetujui · Menunggu Mitra (2x24 Jam)', 'bg-[#FFFBEB] text-[#92400E]'],
@@ -49,6 +65,9 @@
                     <div class="space-y-1">
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="font-mono text-xs font-bold px-2.5 py-0.5 rounded-lg bg-sand text-ink">{{ $inq->inquiry_code }}</span>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold border {{ $inq->partnershipTypeBadgeClass() }}">
+                                {{ $inq->partnershipTypeLabel() }}
+                            </span>
                             <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold {{ $statusBadge[1] }}">
                                 {{ $statusBadge[0] }}
                             </span>
@@ -73,27 +92,52 @@
 
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
                     <div class="bg-[#FAF7F1] rounded-xl p-3 border border-[#241A15]/10">
-                        <p class="text-muted-mono">Tanggal &amp; Peserta</p>
-                        <p class="font-mono font-semibold text-ink mt-0.5">{{ $inq->requested_date?->translatedFormat('d M Y') ?? '-' }} &middot; {{ $inq->guests_estimate }} org</p>
-                    </div>
-                    <div class="bg-[#FAF7F1] rounded-xl p-3 border border-[#241A15]/10">
-                        <p class="text-muted-mono">Anggaran</p>
+                        <p class="text-muted-mono">{{ $inq->budgetLabel() }}</p>
                         <p class="font-mono font-semibold text-ink mt-0.5">{{ $inq->budget_idr ? 'Rp '.number_format($inq->budget_idr, 0, ',', '.') : '-' }}</p>
                     </div>
+                    <div class="bg-[#FAF7F1] rounded-xl p-3 border border-[#241A15]/10">
+                        <p class="text-muted-mono">Target Mulai / Durasi</p>
+                        <p class="font-mono font-semibold text-ink mt-0.5">
+                            {{ $inq->requested_date?->translatedFormat('d M Y') ?? 'Fleksibel' }}@if($inq->businessParam('partnership_duration')) &middot; {{ $inq->businessParam('partnership_duration') }}@endif
+                        </p>
+                    </div>
                     <div class="bg-[#FAF7F1] rounded-xl p-3 border border-[#241A15]/10 col-span-2 sm:col-span-1">
-                        <p class="text-muted-mono">Proyeksi Keramaian</p>
-                        <p class="font-semibold text-ink mt-0.5">{{ $crowd['level'] ?? 'Belum terukur' }}</p>
+                        <p class="text-muted-mono">{{ $inq->event_type === 'open_tenant' && $crowd ? 'Proyeksi Keramaian' : 'Skema / Termin' }}</p>
+                        <p class="font-semibold text-ink mt-0.5">
+                            @if ($inq->event_type === 'open_tenant' && $crowd)
+                                {{ $crowd['level'] }}
+                            @else
+                                {{ $inq->businessParam('revenue_share_scheme') ?: ($crowd['level'] ?? 'Menunggu diskusi') }}
+                            @endif
+                        </p>
                     </div>
                 </div>
 
-                @if ($inq->proposal_pdf_path)
-                    <div>
+                @if ($bizDetails !== [])
+                    <div class="rounded-xl bg-[#FAF7F1] border border-[#241A15]/10 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        @foreach ($bizDetails as $detailKey => $detailVal)
+                            <div>
+                                <span class="text-muted-mono">{{ $bizLabelMap[$detailKey] ?? ucfirst(str_replace('_', ' ', $detailKey)) }}:</span>
+                                <span class="font-semibold text-ink ml-1">{{ $detailVal }}</span>
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
+
+                <div class="flex flex-wrap items-center gap-4">
+                    @if ($inq->proposal_pdf_path)
                         <a href="{{ asset('storage/'.$inq->proposal_pdf_path) }}" target="_blank" rel="noopener"
                            class="inline-flex items-center text-xs font-semibold text-burgundy hover:underline">
                             Unduh Lampiran Proposal PDF
                         </a>
-                    </div>
-                @endif
+                    @endif
+                    @if ($inq->businessParam('company_profile_url'))
+                        <a href="{{ $inq->businessParam('company_profile_url') }}" target="_blank" rel="noopener noreferrer"
+                           class="inline-flex items-center text-xs font-semibold text-burgundy hover:underline">
+                            Buka Website / Company Profile
+                        </a>
+                    @endif
+                </div>
 
                 @if ($inq->status === 'approved_awaiting_confirmation')
                     <div class="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 text-xs text-[#92400E] space-y-1">
@@ -102,7 +146,7 @@
                             Batas konfirmasi mitra (2x24 jam): <span class="font-mono">{{ $inq->confirmation_expires_at?->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i') }} WIB</span>.
                         </p>
                         @if (! empty($params['locked_booking_code']))
-                            <p>Ruang sementara disiapkan: <span class="font-mono font-semibold">{{ $params['locked_booking_code'] }}</span></p>
+                            <p>Ruang meeting / area tenant sementara disiapkan: <span class="font-mono font-semibold">{{ $params['locked_booking_code'] }}</span></p>
                         @endif
                     </div>
                 @elseif (in_array($inq->status, ['confirmed', 'approved'], true))
@@ -111,7 +155,7 @@
                             Kerja sama telah terkonfirmasi{{ $inq->partner_confirmed_at ? ' pada '.$inq->partner_confirmed_at->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i').' WIB' : '' }}.
                         </p>
                         @if (! empty($params['locked_booking_code']))
-                            <p>Ruang Acara Terkunci: Kode Booking <span class="font-mono">{{ $params['locked_booking_code'] }}</span></p>
+                            <p>Ruang Meeting / Area Tenant Terkunci: Kode Booking <span class="font-mono">{{ $params['locked_booking_code'] }}</span></p>
                         @endif
                     </div>
                 @elseif ($inq->status === 'expired')
@@ -119,18 +163,18 @@
                         Persetujuan kedaluwarsa karena mitra tidak mengonfirmasi email dalam batas waktu 2x24 jam.
                     </div>
                 @elseif (in_array($inq->status, ['new', 'clarification_pending', 'pending_decision'], true))
-                    <form method="POST" action="{{ route('owner.decisions.partnership', $inq) }}" class="bg-[#FAF7F1] rounded-xl p-4 border border-[#241A15]/12 space-y-3" x-data="{ lockRoom: true }">
+                    <form method="POST" action="{{ route('owner.decisions.partnership', $inq) }}" class="bg-[#FAF7F1] rounded-xl p-4 border border-[#241A15]/12 space-y-3" x-data="{ lockRoom: false }">
                         @csrf
                         <input type="hidden" name="decision" value="approve">
 
                         <label class="inline-flex items-center gap-2 text-xs font-semibold text-ink">
                             <input type="checkbox" name="lock_room" value="1" x-model="lockRoom" class="w-4 h-4 rounded accent-[#6B1D23]">
-                            <span>Siapkan jadwal ruang acara pada {{ $inq->requested_date?->translatedFormat('d M Y') ?? '-' }} (aktif penuh saat mitra konfirmasi)</span>
+                            <span>Opsional: Siapkan jadwal ruang meeting / area tenant pada {{ $inq->requested_date?->translatedFormat('d M Y') ?? 'besok' }}</span>
                         </label>
 
-                        <div x-show="lockRoom" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div x-show="lockRoom" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <div>
-                                <label for="table-id-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Ruang Acara</label>
+                                <label for="table-id-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Ruang Meeting / Area</label>
                                 <select id="table-id-{{ $inq->id }}" name="table_id" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
                                     @foreach ($tables as $tbl)
                                         <option value="{{ $tbl->id }}" @selected($tbl->code === 'MC-02')>
@@ -141,11 +185,11 @@
                             </div>
                             <div>
                                 <label for="start-hour-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Jam Mulai</label>
-                                <input id="start-hour-{{ $inq->id }}" type="time" name="start_hour" value="18:00" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
+                                <input id="start-hour-{{ $inq->id }}" type="time" name="start_hour" value="14:00" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
                             </div>
                             <div>
                                 <label for="end-hour-{{ $inq->id }}" class="block text-[11px] font-semibold text-muted-mono mb-1">Jam Selesai</label>
-                                <input id="end-hour-{{ $inq->id }}" type="time" name="end_hour" value="21:00" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
+                                <input id="end-hour-{{ $inq->id }}" type="time" name="end_hour" value="16:00" class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-2.5 text-xs">
                             </div>
                         </div>
 

@@ -441,6 +441,7 @@ class CustomerPortalController extends Controller
 
         return view('customer.partnership', [
             'chatSessionId' => (string) $request->session()->get('partnership_chat_session_id'),
+            'partnershipTypes' => PartnershipInquiry::PARTNERSHIP_TYPES,
         ]);
     }
 
@@ -448,21 +449,23 @@ class CustomerPortalController extends Controller
     {
         $validated = $request->validate([
             'message' => ['required', 'string', 'min:3', 'max:1000'],
+            'event_type' => ['nullable', 'string', 'max:64'],
             'requested_date' => ['nullable', 'date'],
-            'guests_estimate' => ['nullable', 'integer', 'min:2', 'max:300'],
+            'guests_estimate' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
 
         $sessionId = (string) $request->session()->get('partnership_chat_session_id', 'prt-sess-'.Str::random(14));
         $message = $this->sanitize($validated['message']);
 
         $response = $this->aiService->handlePartnershipChat($sessionId, $message, [
+            'event_type' => $validated['event_type'] ?? null,
             'requested_date' => $validated['requested_date'] ?? $this->extractDate($message),
             'guests_estimate' => $validated['guests_estimate'] ?? $this->extractPartySize($message),
         ]);
 
         return response()->json([
             'ai_connected' => (bool) ($response['ai_connected'] ?? false),
-            'reply_text' => (string) ($response['reply_text'] ?? 'Silakan lengkapi formulir kerja sama di sisi kanan beserta file proposal PDF agar tim BRISE dapat memproses tiket Anda.'),
+            'reply_text' => (string) ($response['reply_text'] ?? 'Silakan pilih kategori kerja sama bisnis (Sponsorship, Mitra Supplier, Investor, atau Open Tenant) dan lengkapi formulir proposal di panel kanan.'),
             'extracted_params' => is_array($response['extracted_params'] ?? null) ? $response['extracted_params'] : [],
         ]);
     }
@@ -484,6 +487,11 @@ class CustomerPortalController extends Controller
                 'organization_name' => $inquiry->organization_name,
                 'contact_email' => $inquiry->contact_email,
                 'event_title' => $inquiry->event_title,
+                'event_type' => $inquiry->event_type,
+                'partnership_type_label' => $inquiry->partnershipTypeLabel(),
+                'partnership_duration' => $inquiry->businessParam('partnership_duration'),
+                'budget_idr' => $inquiry->budget_idr,
+                'budget_label' => $inquiry->budgetLabel(),
                 'requested_date' => $inquiry->requested_date?->translatedFormat('d M Y'),
                 'guests_estimate' => $inquiry->guests_estimate,
                 'status' => $inquiry->status,

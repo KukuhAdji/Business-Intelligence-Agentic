@@ -282,8 +282,8 @@
         <section class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 sm:p-6 shadow-xs space-y-4">
             <div class="flex items-center justify-between gap-2">
                 <div>
-                    <h2 class="font-serif text-xl font-semibold text-ink">Pengajuan Kerja Sama Acara Masuk</h2>
-                    <p class="text-xs text-muted-mono">Dievaluasi berdasarkan skor kecocokan dan kepadatan tanggal N-HiTS.</p>
+                    <h2 class="font-serif text-xl font-semibold text-ink">Pengajuan Kerja Sama Bisnis Masuk</h2>
+                    <p class="text-xs text-muted-mono">Sponsorship, Mitra Supplier, Investor, dan Open Tenant yang dievaluasi AI.</p>
                 </div>
                 <a href="{{ route('owner.decisions.index') }}" class="text-xs font-semibold text-burgundy hover:underline shrink-0">
                     Keputusan Bisnis
@@ -308,7 +308,7 @@
                                     <p class="font-mono text-[11px] font-bold text-burgundy">{{ $inq->inquiry_code }}</p>
                                     <p class="text-sm font-semibold text-ink truncate">{{ $inq->event_title }}</p>
                                     <p class="text-xs text-muted-mono">
-                                        {{ $inq->organization_name }} &middot; {{ $inq->guests_estimate }} peserta &middot; {{ $inq->requested_date?->translatedFormat('d M Y') ?? '-' }}
+                                        {{ $inq->partnershipTypeLabel() }} &middot; {{ $inq->organization_name }} &middot; {{ $inq->budget_idr ? 'Rp '.number_format($inq->budget_idr, 0, ',', '.') : ($inq->requested_date?->translatedFormat('d M Y') ?? 'Fleksibel') }}
                                     </p>
                                 </div>
                                 <span class="font-mono text-xs font-bold text-ink shrink-0 tabular-nums">{{ number_format($score, 1) }}/100</span>

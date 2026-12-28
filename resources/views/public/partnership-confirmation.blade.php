@@ -1,6 +1,6 @@
 @extends('layouts.portal')
 
-@section('title', 'Konfirmasi Kerja Sama Acara')
+@section('title', 'Konfirmasi Kerja Sama Bisnis')
 
 @section('content')
 <section class="max-w-2xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
@@ -17,7 +17,7 @@
 
             <div class="p-6 sm:p-8 space-y-6">
                 <p class="text-sm text-ink leading-relaxed">
-                    Terima kasih, <strong>{{ $inquiry->contact_name }}</strong> ({{ $inquiry->organization_name }}). Kerja sama acara Anda telah resmi terkonfirmasi pada sistem BRISE Coffee &amp; Eatery Jember.
+                    Terima kasih, <strong>{{ $inquiry->contact_name }}</strong> ({{ $inquiry->organization_name }}). Kerja sama bisnis kategori <strong>{{ $inquiry->partnershipTypeLabel() }}</strong> Anda telah resmi terkonfirmasi pada sistem BRISE Coffee &amp; Eatery Jember. Tim manajemen akan segera menindaklanjuti tahap berikutnya.
                 </p>
 
                 <div class="rounded-xl bg-[#FAF7F1] border border-[#241A15]/12 p-5 space-y-4">
@@ -34,27 +34,39 @@
                     </div>
 
                     <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                        <div>
+                            <dt class="text-muted-mono">Kategori Kerja Sama</dt>
+                            <dd class="font-semibold text-ink mt-0.5">{{ $inquiry->partnershipTypeLabel() }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-muted-mono">Target Mulai</dt>
+                            <dd class="font-mono font-semibold text-ink mt-0.5">{{ $inquiry->requested_date?->translatedFormat('d M Y') ?? 'Akan dijadwalkan' }}</dd>
+                        </div>
                         <div class="sm:col-span-2">
-                            <dt class="text-muted-mono">Judul Acara</dt>
+                            <dt class="text-muted-mono">Judul Proposal</dt>
                             <dd class="font-semibold text-ink mt-0.5">{{ $inquiry->event_title }}</dd>
                         </div>
-                        <div>
-                            <dt class="text-muted-mono">Rencana Tanggal</dt>
-                            <dd class="font-mono font-semibold text-ink mt-0.5">{{ $inquiry->requested_date?->translatedFormat('d M Y') ?? '-' }}</dd>
-                        </div>
-                        <div>
-                            <dt class="text-muted-mono">Estimasi Peserta</dt>
-                            <dd class="font-semibold text-ink mt-0.5 tabular-nums">{{ $inquiry->guests_estimate ?? '-' }} orang</dd>
-                        </div>
+                        @if ($inquiry->budget_idr)
+                            <div>
+                                <dt class="text-muted-mono">{{ $inquiry->budgetLabel() }}</dt>
+                                <dd class="font-mono font-semibold text-ink mt-0.5 tabular-nums">Rp {{ number_format($inquiry->budget_idr, 0, ',', '.') }}</dd>
+                            </div>
+                        @endif
+                        @if ($inquiry->businessParam('partnership_duration'))
+                            <div>
+                                <dt class="text-muted-mono">Durasi / Periode</dt>
+                                <dd class="font-semibold text-ink mt-0.5">{{ $inquiry->businessParam('partnership_duration') }}</dd>
+                            </div>
+                        @endif
                         @if ($reservation)
                             <div>
-                                <dt class="text-muted-mono">Ruang Acara Terkunci</dt>
+                                <dt class="text-muted-mono">Ruang Meeting / Area Tenant</dt>
                                 <dd class="font-semibold text-ink mt-0.5">
                                     {{ $reservation->table?->code }} &middot; {{ $reservation->table?->name }} ({{ $reservation->booking_code }})
                                 </dd>
                             </div>
                             <div>
-                                <dt class="text-muted-mono">Jadwal Ruang</dt>
+                                <dt class="text-muted-mono">Jadwal</dt>
                                 <dd class="font-mono font-semibold text-ink mt-0.5 tabular-nums">
                                     {{ $reservation->start_time->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i') }} - {{ $reservation->end_time->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i') }} WIB
                                 </dd>
@@ -70,7 +82,7 @@
                     </a>
                     <a href="{{ route('customer.partnership') }}"
                        class="min-h-11 inline-flex items-center justify-center px-5 rounded-full border border-[#241A15]/20 bg-[#FAF7F1] hover:bg-sand text-ink text-sm font-semibold transition-colors">
-                        Halaman Kerja Sama
+                        Halaman Kerja Sama Bisnis
                     </a>
                 </div>
             </div>
@@ -85,7 +97,7 @@
             </div>
             <div class="p-6 sm:p-8 space-y-5">
                 <p class="text-sm text-ink leading-relaxed">
-                    Batas waktu konfirmasi selama 2x24 jam telah berakhir sehingga persetujuan kerja sama ini otomatis kedaluwarsa, atau tautan yang dibuka tidak valid.
+                    Batas waktu konfirmasi selama 2x24 jam telah berakhir sehingga persetujuan kerja sama bisnis ini otomatis kedaluwarsa, atau tautan yang dibuka tidak valid.
                 </p>
                 <div class="flex flex-wrap gap-3">
                     <a href="{{ route('customer.partnership') }}"
