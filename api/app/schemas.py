@@ -56,6 +56,17 @@ class SupplierWebhookRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class SupplierConfirmedNotifyRequest(BaseModel):
+    order_id: int
+    supplier_note: str | None = Field(default=None, max_length=500)
+    po_code: str | None = None
+    stock_alert_id: int | None = None
+    supplier_name: str | None = None
+    supplier_email: str | None = None
+    items_summary: str | None = None
+    expected_delivery_date: str | None = None
+
+
 class ProposalResumeRequest(BaseModel):
     ai_proposal_ref: str
     decision: Literal["approve", "edit", "reject"]

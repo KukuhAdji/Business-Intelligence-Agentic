@@ -29,10 +29,12 @@ def cleanup_expired_confirmations(conn: psycopg.Connection[dict[str, Any]]) -> d
     Autonomous AI Agentic cleanup:
     1) Permanently delete unconfirmed bookings whose 10-minute email confirmation deadline has elapsed.
     2) Mark approved partnerships as expired if 2x24h confirmation deadline elapsed, and release any held room.
+    3) Mark supplier POs as expired_unconfirmed if 1x24h supplier email confirmation deadline elapsed.
     """
     started = time.perf_counter()
     deleted_bookings: list[dict[str, Any]] = []
     expired_partnerships: list[dict[str, Any]] = []
+    expired_supplier_orders: list[dict[str, Any]] = []
 
     with conn.cursor() as cur:
         cur.execute(
@@ -84,6 +86,29 @@ def cleanup_expired_confirmations(conn: psycopg.Connection[dict[str, Any]]) -> d
                     (str(locked_code),),
                 )
 
+        cur.execute(
+            """
+            UPDATE supplier_orders
+            SET status = 'expired_unconfirmed', updated_at = NOW()
+            WHERE status = 'sent_by_ai'
+              AND confirmation_expires_at IS NOT NULL
+              AND confirmation_expires_at <= NOW()
+            RETURNING id, po_code, supplier_id, stock_alert_id, confirmation_expires_at
+            """
+        )
+        expired_supplier_orders = list(cur.fetchall())
+
+        for po in expired_supplier_orders:
+            if po.get("stock_alert_id"):
+                cur.execute(
+                    """
+                    UPDATE stock_alerts
+                    SET status = 'notified_owner', updated_at = NOW()
+                    WHERE id = %s AND status = 'po_dispatched'
+                    """,
+                    (po["stock_alert_id"],),
+                )
+
     elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
 
     for row in deleted_bookings:
@@ -132,11 +157,42 @@ def cleanup_expired_confirmations(conn: psycopg.Connection[dict[str, Any]]) -> d
             payload={"inquiry_code": prt["inquiry_code"]},
         )
 
+    for po in expired_supplier_orders:
+        record_audit_log(
+            conn,
+            tool_name="agentic_expire_unconfirmed_supplier_po",
+            actor_type="agent",
+            actor_id=None,
+            tier=2,
+            input_summary={
+                "po_code": po["po_code"],
+                "supplier_id": po.get("supplier_id"),
+                "expired_at": str(po.get("confirmation_expires_at")),
+            },
+            output_summary={"status": "expired_unconfirmed", "reason": "Supplier tidak mengonfirmasi dalam 1x24 jam"},
+            status="success",
+            execution_ms=elapsed_ms,
+        )
+        create_notification(
+            conn,
+            role_target="owner",
+            notif_type="supplier_po_expired",
+            title=f"Konfirmasi Supplier Kedaluwarsa (1x24 Jam): {po['po_code']}",
+            body=(
+                f"Pihak supplier belum menekan tombol konfirmasi untuk {po['po_code']} dalam batas waktu 1x24 jam. "
+                "Alert stok dikembalikan ke antrean Anda agar dapat dikirim ulang atau dialihkan ke supplier cadangan."
+            ),
+            action_url=f"/owner/notifikasi-stok?selected={po['stock_alert_id']}" if po.get("stock_alert_id") else "/owner/notifikasi-stok",
+            payload={"po_code": po["po_code"], "stock_alert_id": po.get("stock_alert_id")},
+        )
+
     return {
         "deleted_bookings_count": len(deleted_bookings),
         "deleted_booking_codes": [str(r["booking_code"]) for r in deleted_bookings],
         "expired_partnerships_count": len(expired_partnerships),
         "expired_partnership_codes": [str(p["inquiry_code"]) for p in expired_partnerships],
+        "expired_supplier_orders_count": len(expired_supplier_orders),
+        "expired_supplier_po_codes": [str(o["po_code"]) for o in expired_supplier_orders],
     }
 
 

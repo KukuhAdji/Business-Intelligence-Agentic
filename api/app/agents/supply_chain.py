@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
@@ -17,8 +17,16 @@ from app.forecasting.nhits_model import (
     forecast_series_nhits,
     get_pretrained_ensemble,
 )
-from app.integrations.outreach import dispatch_supplier_messages, generate_confirmation_token
+from app.integrations.outreach import (
+    clean_agentic_prose,
+    dispatch_supplier_messages,
+    generate_ai_supplier_email,
+    generate_confirmation_token,
+)
 from app.integrations.pdf_po import generate_po_pdf
+from app.llm import llm_client
+
+WIB = timezone(timedelta(hours=7))
 
 
 def run_nhits_forecast_30d(
@@ -324,10 +332,9 @@ def evaluate_stock_alerts_and_orders(
     forecast_run_id: int | None = None,
     triggered_by: int | None = None,
 ) -> dict[str, Any]:
-    """Supply Chain Agent: detect next-month stock deficits, deduplicate active alerts, enforce Reliability Gate."""
+    """Supply Chain Agent: read N-HiTS predictions, create Owner stock alerts & draft POs (all require Owner ACC)."""
     started = time.perf_counter()
     rules = fetch_business_rules(conn)
-    auto_plafon = int(rules.get("auto_restock_po_plafon_idr", 2_500_000))
     max_po_plafon = int(rules.get("plafon_po_idr", 15_000_000))
     default_lead = int(rules.get("default_lead_time_days", 2))
 
@@ -378,7 +385,7 @@ def evaluate_stock_alerts_and_orders(
     alerts_updated = 0
     orders_created = 0
     orders_auto_dispatched = 0
-    alerted_names: list[str] = []
+    alerted_summaries: list[dict[str, Any]] = []
 
     for ing in ingredients:
         ing_id = int(ing["id"])
@@ -504,7 +511,17 @@ def evaluate_stock_alerts_and_orders(
             )
             alert_id = int(cur.fetchone()["id"])
             alerts_created += 1
-            alerted_names.append(str(ing["name"]))
+            alerted_summaries.append(
+                {
+                    "name": str(ing["name"]),
+                    "severity": severity,
+                    "current_stock": round(current_stock, 1),
+                    "demand_30d": round(demand_30d_q50, 1),
+                    "unit": unit,
+                    "stockout_date": stockout_date.isoformat() if stockout_date else None,
+                    "supplier": str(ing.get("supplier_name") or "-"),
+                }
+            )
 
             supplier_id = ing.get("preferred_supplier_id")
             if supplier_id:
@@ -530,11 +547,12 @@ def evaluate_stock_alerts_and_orders(
                 note_parts = [
                     f"Pengiriman bertahap batch 1/{len(split_plan)} (perishable {shelf_life} hari)"
                     if split_plan
-                    else "Pengadaan proyeksi kebutuhan 30 hari dari model N-HiTS Ensemble."
+                    else "Pengadaan proyeksi kebutuhan 30 hari dari model N-HiTS Ensemble.",
+                    "Menunggu ACC Pemilik sebelum Agentic AI membuat dan mengirim email ke supplier.",
                 ]
                 if has_low_conf:
                     note_parts.append(
-                        "Forecast Reliability Gate (low_confidence): memerlukan review & otorisasi Pemilik sebelum dikirim ke mitra."
+                        "Forecast Reliability Gate (low_confidence): memerlukan review khusus Pemilik."
                     )
                 note_text = " | ".join(note_parts)
 
@@ -557,35 +575,30 @@ def evaluate_stock_alerts_and_orders(
                         note_text,
                     ),
                 )
-                order_id = int(cur.fetchone()["id"])
+                cur.fetchone()
                 orders_created += 1
 
-                # Auto-dispatch routine PO ONLY if within auto_restock_po_plafon_idr AND NOT low_confidence.
-                if subtotal > 0 and subtotal <= auto_plafon and not has_low_conf:
-                    dispatch_supplier_po(
-                        conn,
-                        order_id=order_id,
-                        owner_id=None,
-                        note="Otomatis dalam guardrail auto_restock_po_plafon_idr",
-                    )
-                    orders_auto_dispatched += 1
+    # Commit DB inserts before calling LLM so no locks are held during external network I/O.
+    conn.commit()
 
     if alerts_created > 0:
+        alerted_names = [item["name"] for item in alerted_summaries]
         sample = ", ".join(alerted_names[:4])
         extra = f" (+{alerts_created - 4} lainnya)" if alerts_created > 4 else ""
-        pending_drafts = max(0, orders_created - orders_auto_dispatched)
+        fallback_body = (
+            f"Agentic AI membaca hasil prediksi N-HiTS 30 hari dan mendeteksi risiko kekurangan stok pada {sample}{extra}. "
+            f"Sebanyak {orders_created} draf PO telah disiapkan dan seluruhnya menunggu ACC Anda sebelum "
+            "Agentic AI membuat serta meneruskan email permintaan stok ke supplier."
+        )
+        ai_brief = _compose_owner_alert_briefing(alerted_summaries, orders_created) or fallback_body
         create_notification(
             conn,
             role_target="owner",
             notif_type="stock_alert_30d",
-            title=f"Peringatan Stok Bulan Depan: {alerts_created} Bahan Terdeteksi Defisit",
-            body=(
-                f"Analisa N-HiTS 30 hari mendeteksi risiko kekurangan stok pada {sample}{extra}. "
-                f"{orders_auto_dispatched} PO rutin langsung dikirim ke mitra stok dan "
-                f"{pending_drafts} draf PO (termasuk Forecast Reliability Gate / plafon tinggi) menunggu arahan Anda."
-            ),
+            title=f"Peringatan Stok N-HiTS: {alerts_created} Bahan Menunggu ACC Anda",
+            body=ai_brief,
             action_url="/owner/notifikasi-stok",
-            payload={"forecast_run_id": forecast_run_id, "alerts_created": alerts_created},
+            payload={"forecast_run_id": forecast_run_id, "alerts_created": alerts_created, "orders_created": orders_created},
         )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -600,7 +613,8 @@ def evaluate_stock_alerts_and_orders(
             "alerts_created": alerts_created,
             "alerts_updated": alerts_updated,
             "orders_created": orders_created,
-            "orders_auto_dispatched": orders_auto_dispatched,
+            "orders_auto_dispatched": 0,
+            "owner_acc_required_for_all_po": True,
         },
         status="success",
         execution_ms=elapsed_ms,
@@ -610,12 +624,34 @@ def evaluate_stock_alerts_and_orders(
         "alerts_created": alerts_created,
         "alerts_updated": alerts_updated,
         "orders_created": orders_created,
-        "orders_auto_dispatched": orders_auto_dispatched,
+        "orders_auto_dispatched": 0,
         "message": (
             f"Evaluasi selesai: {alerts_created} peringatan baru, {alerts_updated} peringatan aktif diperbarui, "
-            f"{orders_created} PO disiapkan ({orders_auto_dispatched} terkirim otomatis ke mitra)."
+            f"{orders_created} draf PO disiapkan dan seluruhnya menunggu ACC Pemilik sebelum email AI dikirim ke supplier."
         ),
     }
+
+
+def _compose_owner_alert_briefing(alerted_summaries: list[dict[str, Any]], orders_created: int) -> str | None:
+    """Ask the active LLM to summarize N-HiTS stock deficit alerts for Owner in 2 crisp sentences."""
+    if not alerted_summaries:
+        return None
+    system_prompt = (
+        "Kamu adalah BRISE Supply Chain AI Agent. Tulis ringkasan notifikasi singkat (maksimal 2 kalimat) "
+        "dalam bahasa Indonesia profesional untuk Pemilik mengenai temuan prediksi stok N-HiTS 30 hari. "
+        "Sampaikan bahwa seluruh draf PO menunggu ACC Pemilik sebelum AI mengirim email ke supplier. "
+        "DILARANG memakai simbol em dash (—), Markdown (**, ###), emoji, atau angka yang tidak ada di data."
+    )
+    user_prompt = json.dumps(
+        {"alerts_top": alerted_summaries[:5], "total_alerts": len(alerted_summaries), "draft_pos_created": orders_created},
+        ensure_ascii=False,
+    )
+    raw = llm_client.generate_text(system_prompt, user_prompt, temperature=0.4)
+    if not raw:
+        return None
+    cleaned = clean_agentic_prose(raw)
+    return cleaned[:420] if cleaned else None
+
 
 def dispatch_supplier_po(
     conn: psycopg.Connection[dict[str, Any]],
@@ -624,14 +660,20 @@ def dispatch_supplier_po(
     owner_id: int | None = None,
     note: str | None = None,
 ) -> dict[str, Any]:
-    """Generate official PO PDF, issue signed supplier confirmation link, and send WhatsApp/Email via Supply Chain Agent."""
+    """
+    After Owner ACCs an alert/PO:
+    1) Generate a bespoke, non-template email via Agentic AI LLM with 1x24h confirmation CTA.
+    2) Generate official PO PDF & issue 1x24h signed confirmation link.
+    3) Commit state update in a short transaction, then send SMTP email outside any DB lock.
+    """
     started = time.perf_counter()
     settings = get_settings()
     rules = fetch_business_rules(conn)
     max_plafon = int(rules.get("plafon_po_idr", 15_000_000))
 
+    # Phase 1: Read-only fetch (no long-held locks during LLM & SMTP).
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM supplier_orders WHERE id = %s FOR UPDATE", (order_id,))
+        cur.execute("SELECT * FROM supplier_orders WHERE id = %s", (order_id,))
         order = cur.fetchone()
         if not order:
             raise ValueError(f"Supplier order #{order_id} tidak ditemukan.")
@@ -646,19 +688,47 @@ def dispatch_supplier_po(
         if not supplier:
             raise ValueError("Data mitra pemasok tidak ditemukan.")
 
-        plain_token, token_hash, expires_at = generate_confirmation_token()
-        confirm_url = f"{settings.web_app_url.rstrip('/')}/mitra/konfirmasi/{plain_token}"
+        stock_alert: dict[str, Any] | None = None
+        ingredient: dict[str, Any] | None = None
+        if order.get("stock_alert_id"):
+            cur.execute("SELECT * FROM stock_alerts WHERE id = %s", (order["stock_alert_id"],))
+            stock_alert = cur.fetchone()
+            if stock_alert and stock_alert.get("ingredient_id"):
+                cur.execute("SELECT * FROM ingredients WHERE id = %s", (stock_alert["ingredient_id"],))
+                ingredient = cur.fetchone()
 
-        merged_notes = order.get("notes") or ""
-        if note and note not in merged_notes:
-            merged_notes = f"{merged_notes} | {note}".strip(" |")
+    # Release read snapshot before external LLM & PDF work.
+    conn.commit()
 
-        order_for_pdf = dict(order)
-        order_for_pdf["status"] = "sent_by_ai"
-        order_for_pdf["notes"] = merged_notes
-        pdf_rel_path = generate_po_pdf(order_for_pdf, supplier)
+    # Phase 2: Issue 1x24h confirmation token, generate PDF, and generate AI Agentic email (ZERO DB locks held).
+    plain_token, token_hash, expires_at = generate_confirmation_token(ttl_hours=24)
+    confirm_url = f"{settings.web_app_url.rstrip('/')}/mitra/konfirmasi/{plain_token}"
 
-        approved_at_val = datetime.now() if owner_id is not None else None
+    merged_notes = order.get("notes") or ""
+    if note and note not in merged_notes:
+        merged_notes = f"{merged_notes} | {note}".strip(" |")
+
+    order_for_pdf = dict(order)
+    order_for_pdf["status"] = "sent_by_ai"
+    order_for_pdf["notes"] = merged_notes
+    pdf_rel_path = generate_po_pdf(order_for_pdf, supplier)
+    pdf_url = f"{settings.web_app_url.rstrip('/')}/storage/{pdf_rel_path}" if pdf_rel_path else ""
+
+    composed_email = generate_ai_supplier_email(
+        order=order_for_pdf,
+        supplier=supplier,
+        confirm_url=confirm_url,
+        expires_at=expires_at,
+        stock_alert=stock_alert,
+        ingredient=ingredient,
+        owner_note=note,
+        pdf_url=pdf_url,
+    )
+
+    # Phase 3: Short atomic DB update (milliseconds lock only).
+    approved_at_val = datetime.now(WIB) if owner_id is not None else None
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM supplier_orders WHERE id = %s FOR UPDATE", (order_id,))
         cur.execute(
             """
             UPDATE supplier_orders
@@ -668,6 +738,8 @@ def dispatch_supplier_po(
                 confirmation_expires_at = %s,
                 approved_by_owner = COALESCE(%s::bigint, approved_by_owner),
                 approved_at = COALESCE(%s::timestamptz, approved_at),
+                supplier_response_note = NULL,
+                supplier_responded_at = NULL,
                 notes = %s,
                 updated_at = NOW()
             WHERE id = %s
@@ -682,23 +754,38 @@ def dispatch_supplier_po(
                 "UPDATE stock_alerts SET status = 'po_dispatched', updated_at = NOW() WHERE id = %s",
                 (updated_order["stock_alert_id"],),
             )
+    conn.commit()
 
-    deliveries = dispatch_supplier_messages(
+    # Phase 4: Send AI-generated SMTP email outside DB locks, then log correspondence & audit trail.
+    dispatch_meta = dispatch_supplier_messages(
         conn,
         order=updated_order,
         supplier=supplier,
         confirm_url=confirm_url,
         pdf_relative_path=pdf_rel_path,
+        composed_email=composed_email,
+        expires_at=expires_at,
+        dispatch_tag=token_hash[:10],
     )
+
+    deliveries = dispatch_meta["deliveries"]
+    email_sent = bool(dispatch_meta["email_sent"])
+    ai_generated = bool(dispatch_meta["ai_generated"])
+    ai_model = str(dispatch_meta["ai_model"])
+    email_subject = str(dispatch_meta["subject"])
+    deadline_wib = str(dispatch_meta["deadline_wib"])
 
     create_notification(
         conn,
         role_target="manager",
         notif_type="po_dispatched",
-        title=f"Agentic AI Menghubungi Mitra untuk {updated_order['po_code']}",
-        body=f"PO ke {supplier['name']} (target kirim {updated_order['expected_delivery_date']}) telah dikirim beserta dokumen PDF resmi.",
+        title=f"Agentic AI Mengirim Email PO {updated_order['po_code']} ke Supplier",
+        body=(
+            f"Setelah di-ACC Pemilik, Agentic AI mengirim email ke {supplier['name']} ({supplier.get('email') or '-'}) "
+            f"dengan batas konfirmasi 1x24 jam ({deadline_wib})."
+        ),
         action_url="/manager/mitra-stok",
-        payload={"po_code": updated_order["po_code"], "confirm_url": confirm_url},
+        payload={"po_code": updated_order["po_code"], "confirm_url": confirm_url, "ai_generated": ai_generated},
     )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -707,20 +794,169 @@ def dispatch_supplier_po(
         tool_name="contact_stock_supplier",
         actor_type="agent",
         actor_id=owner_id,
-        tier=3 if owner_id else 2,
-        input_summary={"order_id": order_id, "po_code": updated_order["po_code"], "supplier": supplier["code"]},
-        output_summary={"pdf_storage_path": pdf_rel_path, "deliveries": deliveries},
-        status="success",
+        tier=3,
+        input_summary={
+            "order_id": order_id,
+            "po_code": updated_order["po_code"],
+            "supplier": supplier["code"],
+            "supplier_email": supplier.get("email"),
+        },
+        output_summary={
+            "pdf_storage_path": pdf_rel_path,
+            "ai_generated_email": ai_generated,
+            "ai_model": ai_model,
+            "email_subject": email_subject,
+            "email_sent": email_sent,
+            "confirm_deadline_wib": deadline_wib,
+            "deliveries": deliveries,
+        },
+        status="success" if email_sent else "partial",
         execution_ms=elapsed_ms,
     )
+    conn.commit()
+
+    recipient_email = str(supplier.get("email") or "-")
+    if email_sent:
+        status_msg = (
+            f"Alert di-ACC. Agentic AI menyusun dan mengirim email permintaan stok {updated_order['po_code']} "
+            f"ke {supplier['name']} ({recipient_email}) dengan tombol konfirmasi berlaku 1x24 jam ({deadline_wib})."
+        )
+    else:
+        status_msg = (
+            f"PO {updated_order['po_code']} telah disetujui dan PDF dibuat, namun pengiriman email SMTP ke "
+            f"{recipient_email} belum berhasil. Periksa alamat email supplier atau konfigurasi SMTP."
+        )
 
     return {
         "order_id": order_id,
         "po_code": updated_order["po_code"],
         "dispatched": True,
+        "email_sent": email_sent,
+        "ai_generated": ai_generated,
+        "ai_model": ai_model,
+        "email_subject": email_subject,
+        "confirm_deadline_wib": deadline_wib,
         "supplier_name": supplier["name"],
+        "supplier_email": recipient_email,
         "pdf_storage_path": pdf_rel_path,
         "confirm_url": confirm_url,
         "deliveries": deliveries,
-        "message": f"PO {updated_order['po_code']} dan PDF resmi berhasil dikirim ke {supplier['name']} melalui Agentic AI.",
+        "message": status_msg,
+    }
+
+
+def compose_owner_supplier_confirmed_message(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    order_id: int,
+    supplier_note: str | None = None,
+    context_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate an AI Agentic status message for Owner when a supplier ACCs a stock request."""
+    started = time.perf_counter()
+    ctx = context_override or {}
+
+    po_code = str(ctx.get("po_code") or "").strip()
+    supplier_name = str(ctx.get("supplier_name") or "").strip()
+    supplier_email = str(ctx.get("supplier_email") or "").strip()
+    delivery_date = str(ctx.get("expected_delivery_date") or "").strip()
+    items_summary = str(ctx.get("items_summary") or "").strip()
+    stock_alert_id = ctx.get("stock_alert_id")
+
+    if not po_code or not supplier_name:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM supplier_orders WHERE id = %s", (order_id,))
+            order = cur.fetchone()
+            if not order:
+                raise ValueError(f"Supplier order #{order_id} tidak ditemukan.")
+
+            cur.execute("SELECT * FROM suppliers WHERE id = %s", (order["supplier_id"],))
+            supplier = cur.fetchone() or {}
+
+        conn.commit()
+
+        po_code = str(order["po_code"])
+        stock_alert_id = order.get("stock_alert_id")
+        supplier_name = str(supplier.get("name") or "Mitra Pemasok")
+        supplier_email = str(supplier.get("email") or "-")
+        delivery_date = str(order.get("expected_delivery_date") or "-")
+        items = order.get("items") or []
+        items_summary = ", ".join(
+            f"{it.get('ingredient_name', it.get('ingredient_sku', 'Bahan'))} "
+            f"({int(round(float(it.get('quantity', 0)))):,} {it.get('unit', '')})".replace(",", ".")
+            for it in items
+        )
+    else:
+        supplier_email = supplier_email or "-"
+        delivery_date = delivery_date or "-"
+
+    system_prompt = (
+        "Kamu adalah BRISE Supply Chain AI Agent yang melapor langsung ke Pemilik BRISE Coffee & Eatery Jember. "
+        "Pihak pemasok baru saja menekan tombol konfirmasi (ACC) pada email permintaan stok. "
+        "Tulis pesan singkat (2 kalimat) dalam bahasa Indonesia yang jelas, spesifik, dan alami untuk ditampilkan di halaman Pemilik:\n"
+        "1. WAJIB sebutkan secara eksplisit nama pemasok asli (`supplier_name`), kode PO asli (`po_code`), dan bahan yang dipesan (`items_summary`) bahwa mereka sudah ACC untuk memproses pesanan sesuai target kirim (`expected_delivery_date`). JANGAN menulis frase generik seperti 'supplier tersebut' atau 'PO terkait'.\n"
+        "2. Sampaikan bahwa pihak pemasok akan dihubungi kembali melalui email (`supplier_email`) apabila dibutuhkan koordinasi lanjutan.\n"
+        "DILARANG memakai simbol em dash (—), Markdown (**, ###), emoji, atau informasi yang tidak ada di data."
+    )
+    user_prompt = (
+        f"Data konfirmasi ACC:\n"
+        f"- Pemasok: {supplier_name}\n"
+        f"- Kode PO: {po_code}\n"
+        f"- Rincian Barang: {items_summary}\n"
+        f"- Target Kirim: {delivery_date}\n"
+        f"- Email Pemasok: {supplier_email}\n"
+        + (f"- Catatan Pemasok: {supplier_note.strip()}\n" if supplier_note and supplier_note.strip() else "")
+    )
+
+    ai_generated = False
+    ai_model = llm_client.provider_label()
+    raw = llm_client.generate_text(system_prompt, user_prompt, temperature=0.5)
+    if raw:
+        message = clean_agentic_prose(raw)
+        if message:
+            ai_generated = True
+            if supplier_name.lower() not in message.lower() or po_code.lower() not in message.lower():
+                message = (
+                    f"{supplier_name} sudah ACC untuk memproses permintaan stok {po_code} ({items_summary}) "
+                    f"dengan target kirim {delivery_date}. {message}"
+                )
+            if "email" not in message.lower() and "@" not in message:
+                message = f"{message} Pihak supplier akan dihubungi kembali melalui email ({supplier_email}) apabila dibutuhkan."
+    else:
+        message = ""
+
+    if not message:
+        ai_model = "Deterministic Supply Chain Fallback"
+        message = (
+            f"{supplier_name} sudah mengonfirmasi (ACC) permintaan stok {po_code} ({items_summary}) "
+            f"untuk segera diproses sesuai target pengiriman {delivery_date}, "
+            f"dan akan dihubungi kembali melalui email ({supplier_email}) apabila dibutuhkan."
+        )
+
+    title = f"Pesan Agentic AI: {supplier_name} Sudah ACC PO {po_code}"
+    elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
+
+    record_audit_log(
+        conn,
+        tool_name="agentic_owner_supplier_acc_message",
+        actor_type="agent",
+        actor_id=None,
+        tier=1,
+        input_summary={"order_id": order_id, "po_code": po_code, "supplier_name": supplier_name},
+        output_summary={"ai_generated": ai_generated, "ai_model": ai_model, "message": message[:240]},
+        status="success",
+        execution_ms=elapsed_ms,
+    )
+    conn.commit()
+
+    return {
+        "order_id": order_id,
+        "po_code": po_code,
+        "stock_alert_id": stock_alert_id,
+        "supplier_name": supplier_name,
+        "supplier_email": supplier_email,
+        "title": title,
+        "message": message,
+        "ai_generated": ai_generated,
+        "ai_model": ai_model,
     }

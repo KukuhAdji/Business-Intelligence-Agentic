@@ -19,6 +19,7 @@ from app.agents.concierge import (
 )
 from app.agents.executive import execute_owner_command
 from app.agents.supply_chain import (
+    compose_owner_supplier_confirmed_message,
     dispatch_supplier_po,
     evaluate_stock_alerts_and_orders,
     run_nhits_forecast_30d,
@@ -37,6 +38,7 @@ from app.schemas import (
     PartnershipEvaluateRequest,
     ProposalResumeRequest,
     RunNhitsForecastRequest,
+    SupplierConfirmedNotifyRequest,
     SupplierWebhookRequest,
 )
 
@@ -52,7 +54,11 @@ async def _periodic_confirmation_cleanup() -> None:
                     return cleanup_expired_confirmations(conn)
 
             summary = await asyncio.to_thread(_run_cleanup)
-            if summary.get("deleted_bookings_count") or summary.get("expired_partnerships_count"):
+            if (
+                summary.get("deleted_bookings_count")
+                or summary.get("expired_partnerships_count")
+                or summary.get("expired_supplier_orders_count")
+            ):
                 logger.info("Agentic cleanup completed: %s", summary)
         except asyncio.CancelledError:
             raise
@@ -214,6 +220,20 @@ def supply_chain_dispatch_po(order_id: int, payload: DispatchPoRequest) -> dict[
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/supply-chain/supplier-confirmed", dependencies=[Depends(verify_service_token)])
+def supply_chain_supplier_confirmed(payload: SupplierConfirmedNotifyRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        try:
+            return compose_owner_supplier_confirmed_message(
+                conn,
+                order_id=payload.order_id,
+                supplier_note=payload.supplier_note,
+                context_override=payload.model_dump(exclude_none=True),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.post("/api/v1/owner/command", dependencies=[Depends(verify_service_token)])
 def owner_command(payload: OwnerCommandRequest) -> dict[str, Any]:
     with get_db() as conn:
@@ -281,15 +301,39 @@ def webhook_supplier_response(payload: SupplierWebhookRequest) -> dict[str, Any]
                     (order["stock_alert_id"],),
                 )
 
-        create_notification(
-            conn,
-            role_target="owner",
-            notif_type="supplier_webhook_response",
-            title=f"Respons Mitra untuk {order['po_code']}",
-            body=note,
-            action_url="/owner/notifikasi-stok",
-            payload={"po_code": order["po_code"], "decision": payload.decision},
-        )
+        if payload.decision == "confirm":
+            conn.commit()
+            owner_msg = compose_owner_supplier_confirmed_message(
+                conn,
+                order_id=int(order["id"]),
+                supplier_note=note,
+            )
+            create_notification(
+                conn,
+                role_target="owner",
+                notif_type="supplier_confirmed",
+                title=owner_msg["title"],
+                body=owner_msg["message"],
+                action_url=f"/owner/notifikasi-stok?selected={order['stock_alert_id']}" if order.get("stock_alert_id") else "/owner/notifikasi-stok",
+                payload={
+                    "po_code": order["po_code"],
+                    "decision": payload.decision,
+                    "supplier_name": owner_msg["supplier_name"],
+                    "supplier_email": owner_msg["supplier_email"],
+                    "ai_generated": owner_msg["ai_generated"],
+                    "ai_model": owner_msg["ai_model"],
+                },
+            )
+        else:
+            create_notification(
+                conn,
+                role_target="owner",
+                notif_type="supplier_rejected",
+                title=f"Mitra Menolak / Kendala Stok pada {order['po_code']}",
+                body=note,
+                action_url=f"/owner/notifikasi-stok?selected={order['stock_alert_id']}" if order.get("stock_alert_id") else "/owner/notifikasi-stok",
+                payload={"po_code": order["po_code"], "decision": payload.decision},
+            )
         record_audit_log(
             conn,
             tool_name="webhook_supplier_response",

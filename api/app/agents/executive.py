@@ -537,7 +537,7 @@ def _tool_dispatch_draft_supplier_orders(
                 """
                 SELECT id, po_code, total_idr
                 FROM supplier_orders
-                WHERE id = ANY(%s) AND status IN ('draft', 'rejected_by_supplier')
+                WHERE id = ANY(%s) AND status IN ('draft', 'rejected_by_supplier', 'expired_unconfirmed')
                 ORDER BY created_at ASC
                 """,
                 (order_ids,),
@@ -547,7 +547,7 @@ def _tool_dispatch_draft_supplier_orders(
                 """
                 SELECT id, po_code, total_idr
                 FROM supplier_orders
-                WHERE status IN ('draft', 'rejected_by_supplier')
+                WHERE status IN ('draft', 'rejected_by_supplier', 'expired_unconfirmed')
                 ORDER BY created_at ASC
                 LIMIT 10
                 """
@@ -571,9 +571,14 @@ def _tool_dispatch_draft_supplier_orders(
                 {
                     "po_code": res["po_code"],
                     "supplier_name": res["supplier_name"],
+                    "supplier_email": res.get("supplier_email"),
                     "total_idr": int(c["total_idr"]),
                     "pdf_storage_path": res["pdf_storage_path"],
                     "confirm_url": res["confirm_url"],
+                    "confirm_deadline_wib": res.get("confirm_deadline_wib"),
+                    "email_subject": res.get("email_subject"),
+                    "ai_generated": res.get("ai_generated"),
+                    "email_sent": res.get("email_sent"),
                     "deliveries": res["deliveries"],
                 }
             )
