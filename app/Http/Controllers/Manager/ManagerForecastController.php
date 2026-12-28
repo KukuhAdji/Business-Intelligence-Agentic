@@ -262,16 +262,10 @@ class ManagerForecastController extends Controller
         $modelUsed = (string) ($response['model_used'] ?? 'N-HiTS Ensemble');
         $alertsCreated = (int) ($response['alerts_created'] ?? 0);
         $alertsUpdated = (int) ($response['alerts_updated'] ?? 0);
-        $ordersDispatched = (int) ($response['orders_auto_dispatched'] ?? 0);
 
         $msg = "Analisa {$modelUsed} {$horizonDays} hari ({$runCode}) selesai. ";
         if ($alertsCreated > 0) {
-            $msg .= "{$alertsCreated} peringatan stok baru dikirim ke Pemilik";
-            if ($ordersDispatched > 0) {
-                $msg .= " ({$ordersDispatched} PO rutin langsung dikirim AI ke mitra pemasok).";
-            } else {
-                $msg .= ' untuk ditindaklanjuti.';
-            }
+            $msg .= "{$alertsCreated} peringatan stok baru telah dibaca Agentic AI dan dikirim ke halaman Pemilik untuk menunggu ACC sebelum email dikirim ke supplier.";
         } elseif ($alertsUpdated > 0) {
             $msg .= "{$alertsUpdated} peringatan stok aktif diperbarui sesuai proyeksi N-HiTS terbaru tanpa membuat duplikat PO.";
         } else {

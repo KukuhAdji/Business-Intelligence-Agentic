@@ -35,6 +35,8 @@ class SupplierOrder extends Model
 
     public const STATUS_REJECTED_BY_SUPPLIER = 'rejected_by_supplier';
 
+    public const STATUS_EXPIRED_UNCONFIRMED = 'expired_unconfirmed';
+
     public const STATUS_DELIVERED = 'delivered';
 
     protected function casts(): array

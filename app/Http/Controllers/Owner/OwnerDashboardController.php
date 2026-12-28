@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Owner;
 
 use App\Http\Controllers\Controller;
+use App\Models\AppNotification;
 use App\Models\ForecastResult;
 use App\Models\ForecastRun;
 use App\Models\PartnershipInquiry;
@@ -10,8 +11,10 @@ use App\Models\Reservation;
 use App\Models\SalesTransaction;
 use App\Models\StockAlert;
 use App\Models\SupplierOrder;
+use App\Models\User;
 use App\Services\PartnershipTriageService;
 use App\Services\ReservationBookingService;
+use App\Services\SupplyChainService;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
@@ -20,12 +23,14 @@ class OwnerDashboardController extends Controller
     public function __construct(
         private readonly ReservationBookingService $bookingService,
         private readonly PartnershipTriageService $partnershipService,
+        private readonly SupplyChainService $supplyChainService,
     ) {}
 
     public function index(): View
     {
         $this->bookingService->purgeExpiredUnconfirmedBookings();
         $this->partnershipService->expireOverduePartnerships();
+        $this->supplyChainService->expireOverdueSupplierOrders();
 
         $latestRun = ForecastRun::query()
             ->where('status', 'completed')
@@ -140,6 +145,13 @@ class OwnerDashboardController extends Controller
             ->whereIn('status', ['confirmed', 'completed'])
             ->count();
 
+        $supplierAccMessages = AppNotification::query()
+            ->where('role_target', User::ROLE_OWNER)
+            ->where('type', 'supplier_confirmed')
+            ->latest()
+            ->limit(5)
+            ->get();
+
         $narrativeSummary = $this->buildExecutiveNarrative(
             revenueDeltaPct: $revenueDeltaPct,
             criticalAlertsCount: $criticalAlertsCount,
@@ -158,6 +170,7 @@ class OwnerDashboardController extends Controller
             'activeSupplierOrdersCount' => $activeSupplierOrdersCount,
             'confirmedSupplierOrdersCount' => $confirmedSupplierOrdersCount,
             'stockAlerts' => $stockAlerts,
+            'supplierAccMessages' => $supplierAccMessages,
             'pendingPartnerships' => $pendingPartnerships,
             'todayConfirmedBookings' => $todayConfirmedBookings,
             'chartPayload' => $chartPayload,

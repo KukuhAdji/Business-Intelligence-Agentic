@@ -140,8 +140,23 @@ class HttpAiService implements AiServiceInterface
         ], fn (): array => [
             'order_id' => $orderId,
             'dispatched' => false,
-            'message' => 'Gagal menghubungi layanan FastAPI untuk mengirim PO ke mitra pemasok.',
-        ]);
+            'email_sent' => false,
+            'ai_generated' => false,
+            'message' => 'Gagal menghubungi layanan FastAPI untuk menyusun dan mengirim email PO ke mitra pemasok.',
+        ], timeoutOverride: 45);
+    }
+
+    public function composeSupplierConfirmedOwnerMessage(int $orderId, ?string $supplierNote = null, array $context = []): array
+    {
+        return $this->execute('post', '/api/v1/supply-chain/supplier-confirmed', array_merge($context, [
+            'order_id' => $orderId,
+            'supplier_note' => $supplierNote,
+        ]), fn (): array => [
+            'order_id' => $orderId,
+            'ai_generated' => false,
+            'title' => null,
+            'message' => null,
+        ], timeoutOverride: 20);
     }
 
     public function executeOwnerCommand(int $ownerId, string $command, array $context = []): array

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Owner;
 
 use App\Http\Controllers\Controller;
+use App\Models\AppNotification;
 use App\Models\StockAlert;
 use App\Models\Supplier;
 use App\Models\SupplierOrder;
+use App\Models\User;
 use App\Services\SupplyChainService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,6 +22,8 @@ class OwnerStockAlertController extends Controller
 
     public function index(Request $request): View
     {
+        $this->supplyChainService->expireOverdueSupplierOrders();
+
         $status = (string) $request->query('status', 'all');
 
         $query = StockAlert::query()
@@ -48,13 +52,25 @@ class OwnerStockAlertController extends Controller
             ->orderBy('name')
             ->get();
 
+        $groupedCounts = StockAlert::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
         $counts = [
-            'all' => StockAlert::count(),
-            'notified_owner' => StockAlert::where('status', StockAlert::STATUS_NOTIFIED_OWNER)->count(),
-            'po_dispatched' => StockAlert::where('status', StockAlert::STATUS_PO_DISPATCHED)->count(),
-            'confirmed_by_supplier' => StockAlert::where('status', StockAlert::STATUS_CONFIRMED_BY_SUPPLIER)->count(),
-            'resolved' => StockAlert::where('status', StockAlert::STATUS_RESOLVED)->count(),
+            'all' => (int) $groupedCounts->sum(),
+            'notified_owner' => (int) ($groupedCounts[StockAlert::STATUS_NOTIFIED_OWNER] ?? 0),
+            'po_dispatched' => (int) ($groupedCounts[StockAlert::STATUS_PO_DISPATCHED] ?? 0),
+            'confirmed_by_supplier' => (int) ($groupedCounts[StockAlert::STATUS_CONFIRMED_BY_SUPPLIER] ?? 0),
+            'resolved' => (int) ($groupedCounts[StockAlert::STATUS_RESOLVED] ?? 0),
         ];
+
+        $supplierAccMessages = AppNotification::query()
+            ->where('role_target', User::ROLE_OWNER)
+            ->where('type', 'supplier_confirmed')
+            ->latest()
+            ->limit(6)
+            ->get();
 
         return view('owner.stock-alerts', [
             'alerts' => $alerts,
@@ -62,6 +78,7 @@ class OwnerStockAlertController extends Controller
             'allSuppliers' => $allSuppliers,
             'statusFilter' => $status,
             'counts' => $counts,
+            'supplierAccMessages' => $supplierAccMessages,
         ]);
     }
 
@@ -79,9 +96,11 @@ class OwnerStockAlertController extends Controller
             note: $validated['note'] ?? null,
         );
 
+        $flashLevel = ($result['dispatched'] && ($result['email_sent'] ?? true)) ? 'success' : 'warning';
+
         return redirect()
             ->route('owner.stock-alerts.index', ['selected' => $supplierOrder->stock_alert_id])
-            ->with($result['dispatched'] ? 'success' : 'warning', $result['message']);
+            ->with($flashLevel, $result['message']);
     }
 
     public function switchSupplier(Request $request, SupplierOrder $supplierOrder): RedirectResponse

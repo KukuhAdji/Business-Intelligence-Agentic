@@ -155,7 +155,7 @@
                         Status Peringatan Stok Bulan Depan &amp; Otomasi Agentic AI
                     </h2>
                     <p class="text-xs text-muted-mono">
-                        Peringatan otomatis dikirim ke Pemilik beserta draf atau pengiriman langsung PO ke mitra stok barang.
+                        Agentic AI membaca prediksi N-HiTS lalu menerbitkan peringatan stok dan draf PO ke halaman Pemilik untuk menunggu ACC sebelum email dikirim ke supplier.
                     </p>
                 </div>
                 <form method="POST" action="{{ route('manager.forecasts.evaluate-alerts') }}">

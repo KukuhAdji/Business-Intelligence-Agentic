@@ -53,6 +53,12 @@ interface AiServiceInterface
      * @param  array<string, mixed>  $context
      * @return array<string, mixed>
      */
+    public function composeSupplierConfirmedOwnerMessage(int $orderId, ?string $supplierNote = null, array $context = []): array;
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
     public function executeOwnerCommand(int $ownerId, string $command, array $context = []): array;
 
     /**

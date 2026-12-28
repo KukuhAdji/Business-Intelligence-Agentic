@@ -23,7 +23,41 @@ class SupplyChainService
     ) {}
 
     /**
-     * Dispatch a SupplierOrder via Python FastAPI Supply Chain Agent (generates PDF + contacts supplier).
+     * Resolve active Owner contact number (from Owner's profile phone, falling back to config).
+     *
+     * @return array{name: string, phone: string, whatsapp_digits: string}
+     */
+    public function resolveOwnerContact(): array
+    {
+        $owner = User::query()
+            ->where('role', User::ROLE_OWNER)
+            ->orderBy('id')
+            ->first(['name', 'phone']);
+
+        $rawPhone = trim((string) ($owner?->phone ?: config('services.owner.whatsapp', '087855473436')));
+        if ($rawPhone === '') {
+            $rawPhone = '087855473436';
+        }
+
+        $digits = preg_replace('/\D+/', '', $rawPhone) ?: '087855473436';
+        if (str_starts_with($digits, '0')) {
+            $waDigits = '62'.substr($digits, 1);
+        } elseif (str_starts_with($digits, '62')) {
+            $waDigits = $digits;
+        } else {
+            $waDigits = '62'.$digits;
+        }
+
+        return [
+            'name' => (string) ($owner?->name ?: 'Pemilik BRISE Coffee & Eatery Jember'),
+            'phone' => $rawPhone,
+            'whatsapp_digits' => $waDigits,
+        ];
+    }
+
+    /**
+     * Owner ACCs a stock alert / PO and instructs Agentic AI to compose & forward an AI-generated
+     * email with a 1x24h confirmation button to the supplier.
      *
      * @return array<string, mixed>
      */
@@ -42,10 +76,16 @@ class SupplyChainService
         if (! ($response['ai_connected'] ?? false)) {
             return [
                 'dispatched' => false,
+                'email_sent' => false,
+                'ai_generated' => false,
                 'ai_connected' => false,
-                'message' => 'Layanan AI FastAPI belum terhubung. Otorisasi Pemilik sudah disimpan, klik kirim ulang saat FastAPI aktif.',
+                'message' => 'Layanan AI FastAPI belum terhubung. Otorisasi Pemilik sudah disimpan, klik ACC ulang saat FastAPI aktif.',
             ];
         }
+
+        $dispatched = (bool) ($response['dispatched'] ?? true);
+        $emailSent = (bool) ($response['email_sent'] ?? $dispatched);
+        $aiGenerated = (bool) ($response['ai_generated'] ?? false);
 
         AgentAuditLog::create([
             'tool_name' => 'owner_dispatch_supplier_po',
@@ -55,15 +95,20 @@ class SupplyChainService
             'input_summary' => ['po_code' => $order->po_code, 'supplier_id' => $order->supplier_id],
             'output_summary' => [
                 'status' => $order->fresh()->status,
-                'dispatched' => (bool) ($response['dispatched'] ?? true),
+                'dispatched' => $dispatched,
+                'email_sent' => $emailSent,
+                'ai_generated' => $aiGenerated,
+                'email_subject' => $response['email_subject'] ?? null,
             ],
-            'status' => 'success',
+            'status' => $emailSent ? 'success' : 'partial',
             'execution_ms' => max(1, (int) round((microtime(true) - $startedAt) * 1000)),
             'created_at' => now(),
         ]);
 
         return [
-            'dispatched' => (bool) ($response['dispatched'] ?? true),
+            'dispatched' => $dispatched,
+            'email_sent' => $emailSent,
+            'ai_generated' => $aiGenerated,
             'ai_connected' => true,
             'message' => (string) ($response['message'] ?? "PO {$order->po_code} berhasil dikirim oleh Agentic AI ke mitra pemasok."),
             'response' => $response,
@@ -72,6 +117,8 @@ class SupplyChainService
 
     /**
      * Switch a SupplierOrder to a fallback supplier and dispatch immediately if requested.
+     *
+     * @return array<string, mixed>
      */
     public function switchSupplier(SupplierOrder $order, Supplier $fallbackSupplier, User $owner, bool $dispatchImmediately = true): array
     {
@@ -110,6 +157,7 @@ class SupplyChainService
 
         return [
             'dispatched' => false,
+            'email_sent' => false,
             'ai_connected' => true,
             'message' => "PO {$order->po_code} berhasil dialihkan ke mitra cadangan {$fallbackSupplier->name}.",
         ];
@@ -177,7 +225,7 @@ class SupplyChainService
                 'type' => 'po_delivered',
                 'title' => "Barang PO {$locked->po_code} Telah Diterima",
                 'body' => "{$actor->name} mengonfirmasi penerimaan pasokan dari {$locked->supplier?->name}. Stok gudang otomatis bertambah.",
-                'action_url' => route('owner.stock-alerts.index'),
+                'action_url' => route('owner.stock-alerts.index', ['selected' => $locked->stock_alert_id]),
                 'payload' => ['po_code' => $locked->po_code, 'supplier' => $locked->supplier?->name],
             ]);
 
@@ -198,16 +246,120 @@ class SupplyChainService
     }
 
     /**
-     * Process 1-click confirmation from a supplier using their signed token.
+     * 1-click supplier email confirmation (GET /mitra/konfirmasi/{token}) valid for 1x24 hours.
+     * Immediately confirms the PO and asks Agentic AI (outside the DB transaction) to post an
+     * executive confirmation update on the Owner's workspace.
+     *
+     * @return array{state: string, order: ?SupplierOrder, owner_contact: array{name: string, phone: string, whatsapp_digits: string}}
+     */
+    public function confirmByEmailToken(string $plainToken): array
+    {
+        $ownerContact = $this->resolveOwnerContact();
+        $tokenHash = hash('sha256', $plainToken);
+
+        $txResult = DB::transaction(function () use ($tokenHash): array {
+            /** @var SupplierOrder|null $order */
+            $order = SupplierOrder::query()
+                ->with(['supplier', 'stockAlert.ingredient'])
+                ->where('confirmation_token_hash', $tokenHash)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $order) {
+                return ['state' => 'invalid', 'order' => null, 'should_notify' => false];
+            }
+
+            if (in_array($order->status, [SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER, SupplierOrder::STATUS_DELIVERED], true)) {
+                return ['state' => 'already_confirmed', 'order' => $order, 'should_notify' => false];
+            }
+
+            if ($order->status === SupplierOrder::STATUS_REJECTED_BY_SUPPLIER) {
+                return ['state' => 'rejected', 'order' => $order, 'should_notify' => false];
+            }
+
+            if (
+                $order->status === SupplierOrder::STATUS_EXPIRED_UNCONFIRMED
+                || ($order->confirmation_expires_at && $order->confirmation_expires_at->isPast())
+            ) {
+                $order->update(['status' => SupplierOrder::STATUS_EXPIRED_UNCONFIRMED]);
+                if ($order->stockAlert && $order->stockAlert->status === StockAlert::STATUS_PO_DISPATCHED) {
+                    $order->stockAlert->update(['status' => StockAlert::STATUS_NOTIFIED_OWNER]);
+                }
+
+                return ['state' => 'expired', 'order' => $order->fresh(['supplier', 'stockAlert.ingredient']), 'should_notify' => false];
+            }
+
+            $confirmNote = 'Supplier telah mengonfirmasi (ACC) permintaan stok melalui tombol email 1x24 jam dan siap memproses pesanan.';
+
+            $order->update([
+                'status' => SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER,
+                'supplier_response_note' => $confirmNote,
+                'supplier_responded_at' => now(),
+            ]);
+
+            if ($order->stockAlert) {
+                $order->stockAlert->update([
+                    'status' => StockAlert::STATUS_CONFIRMED_BY_SUPPLIER,
+                ]);
+            }
+
+            SupplierCommunication::create([
+                'supplier_order_id' => $order->id,
+                'supplier_id' => $order->supplier_id,
+                'channel' => 'email_confirm',
+                'direction' => 'inbound_supplier',
+                'recipient' => 'BRISE Agentic AI',
+                'message_body' => 'ACC 1x24 JAM: '.$confirmNote,
+                'delivery_status' => 'received',
+                'idempotency_key' => 'sup-acc-'.$order->po_code.'-'.Str::random(8),
+                'sent_at' => now(),
+            ]);
+
+            AgentAuditLog::create([
+                'tool_name' => 'supplier_email_acc_confirmation',
+                'actor_type' => 'agent',
+                'actor_id' => null,
+                'tier' => 1,
+                'input_summary' => [
+                    'po_code' => $order->po_code,
+                    'supplier' => $order->supplier?->code,
+                    'supplier_email' => $order->supplier?->email,
+                ],
+                'output_summary' => ['status' => SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER],
+                'status' => 'success',
+                'execution_ms' => 30,
+                'created_at' => now(),
+            ]);
+
+            return [
+                'state' => 'confirmed',
+                'order' => $order,
+                'should_notify' => true,
+            ];
+        });
+
+        if ($txResult['should_notify'] && $txResult['order'] instanceof SupplierOrder) {
+            $this->notifyOwnerAndManagerOfSupplierAcc($txResult['order']);
+        }
+
+        return [
+            'state' => $txResult['state'],
+            'order' => $txResult['order'],
+            'owner_contact' => $ownerContact,
+        ];
+    }
+
+    /**
+     * Process optional coordination note or stock rejection submitted from the supplier confirmation page.
      */
     public function handleSupplierConfirmation(string $plainToken, string $decision, ?string $note = null): SupplierOrder
     {
         $tokenHash = hash('sha256', $plainToken);
 
-        return DB::transaction(function () use ($tokenHash, $decision, $note): SupplierOrder {
+        $txResult = DB::transaction(function () use ($tokenHash, $decision, $note): array {
             /** @var SupplierOrder|null $order */
             $order = SupplierOrder::query()
-                ->with(['supplier', 'stockAlert'])
+                ->with(['supplier', 'stockAlert.ingredient'])
                 ->where('confirmation_token_hash', $tokenHash)
                 ->lockForUpdate()
                 ->first();
@@ -218,11 +370,17 @@ class SupplyChainService
                 ]);
             }
 
-            if ($order->confirmation_expires_at && $order->confirmation_expires_at->isPast()) {
+            if (
+                $order->status !== SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER
+                && $order->confirmation_expires_at
+                && $order->confirmation_expires_at->isPast()
+            ) {
                 throw ValidationException::withMessages([
-                    'token' => 'Tautan konfirmasi PO telah kedaluwarsa.',
+                    'token' => 'Tautan konfirmasi PO telah kedaluwarsa (melewati 1x24 jam).',
                 ]);
             }
+
+            $wasAlreadyConfirmed = $order->status === SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER;
 
             $newStatus = $decision === 'confirm'
                 ? SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER
@@ -241,10 +399,12 @@ class SupplyChainService
                 'supplier_responded_at' => now(),
             ]);
 
-            if ($order->stockAlert && $decision === 'confirm') {
-                $order->stockAlert->update([
-                    'status' => StockAlert::STATUS_CONFIRMED_BY_SUPPLIER,
-                ]);
+            if ($order->stockAlert) {
+                if ($decision === 'confirm') {
+                    $order->stockAlert->update(['status' => StockAlert::STATUS_CONFIRMED_BY_SUPPLIER]);
+                } else {
+                    $order->stockAlert->update(['status' => StockAlert::STATUS_NOTIFIED_OWNER]);
+                }
             }
 
             SupplierCommunication::create([
@@ -252,32 +412,12 @@ class SupplyChainService
                 'supplier_id' => $order->supplier_id,
                 'channel' => 'webhook',
                 'direction' => 'inbound_supplier',
-                'recipient' => 'BRISE-Agent BI',
+                'recipient' => 'BRISE Agentic AI',
                 'message_body' => strtoupper($decision).': '.$cleanNote,
                 'delivery_status' => 'received',
                 'idempotency_key' => 'sup-resp-'.$order->po_code.'-'.Str::random(8),
                 'sent_at' => now(),
             ]);
-
-            $notifTitle = $decision === 'confirm'
-                ? "Mitra Mengonfirmasi PO {$order->po_code}"
-                : "Mitra Menolak / Stok Kosong pada PO {$order->po_code}";
-
-            $notifBody = "{$order->supplier?->name}: {$cleanNote}";
-
-            foreach ([User::ROLE_OWNER, User::ROLE_MANAGER] as $roleTarget) {
-                AppNotification::create([
-                    'recipient_id' => null,
-                    'role_target' => $roleTarget,
-                    'type' => $decision === 'confirm' ? 'supplier_confirmed' : 'supplier_rejected',
-                    'title' => $notifTitle,
-                    'body' => $notifBody,
-                    'action_url' => $roleTarget === User::ROLE_OWNER
-                        ? route('owner.stock-alerts.index', ['selected' => $order->stock_alert_id])
-                        : route('manager.suppliers.index'),
-                    'payload' => ['po_code' => $order->po_code, 'decision' => $decision],
-                ]);
-            }
 
             AgentAuditLog::create([
                 'tool_name' => 'supplier_webhook_confirmation',
@@ -291,7 +431,178 @@ class SupplyChainService
                 'created_at' => now(),
             ]);
 
-            return $order->fresh(['supplier', 'stockAlert']);
+            return [
+                'order' => $order->fresh(['supplier', 'stockAlert.ingredient']),
+                'clean_note' => $cleanNote,
+                'was_already_confirmed' => $wasAlreadyConfirmed,
+            ];
         });
+
+        /** @var SupplierOrder $updatedOrder */
+        $updatedOrder = $txResult['order'];
+        $cleanNote = (string) $txResult['clean_note'];
+
+        if ($decision === 'confirm') {
+            if (! $txResult['was_already_confirmed'] || $note) {
+                $this->notifyOwnerAndManagerOfSupplierAcc($updatedOrder, $cleanNote);
+            }
+        } else {
+            $notifTitle = "Mitra Menolak / Stok Kosong pada PO {$updatedOrder->po_code}";
+            $notifBody = "{$updatedOrder->supplier?->name}: {$cleanNote}";
+            foreach ([User::ROLE_OWNER, User::ROLE_MANAGER] as $roleTarget) {
+                AppNotification::create([
+                    'recipient_id' => null,
+                    'role_target' => $roleTarget,
+                    'type' => 'supplier_rejected',
+                    'title' => $notifTitle,
+                    'body' => $notifBody,
+                    'action_url' => $roleTarget === User::ROLE_OWNER
+                        ? route('owner.stock-alerts.index', ['selected' => $updatedOrder->stock_alert_id])
+                        : route('manager.suppliers.index'),
+                    'payload' => ['po_code' => $updatedOrder->po_code, 'decision' => $decision],
+                ]);
+            }
+        }
+
+        return $updatedOrder;
+    }
+
+    /**
+     * Mark supplier POs unconfirmed past 1x24h as expired_unconfirmed and reopen Owner stock alerts.
+     */
+    public function expireOverdueSupplierOrders(): int
+    {
+        $overdue = SupplierOrder::query()
+            ->with(['supplier', 'stockAlert'])
+            ->where('status', SupplierOrder::STATUS_SENT_BY_AI)
+            ->whereNotNull('confirmation_expires_at')
+            ->where('confirmation_expires_at', '<=', now())
+            ->get();
+
+        if ($overdue->isEmpty()) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach ($overdue as $order) {
+            $expired = DB::transaction(function () use ($order): bool {
+                $locked = SupplierOrder::query()->lockForUpdate()->find($order->id);
+                if (! $locked || $locked->status !== SupplierOrder::STATUS_SENT_BY_AI) {
+                    return false;
+                }
+                if (! $locked->confirmation_expires_at || ! $locked->confirmation_expires_at->isPast()) {
+                    return false;
+                }
+
+                $locked->update(['status' => SupplierOrder::STATUS_EXPIRED_UNCONFIRMED]);
+
+                if ($locked->stockAlert && $locked->stockAlert->status === StockAlert::STATUS_PO_DISPATCHED) {
+                    $locked->stockAlert->update(['status' => StockAlert::STATUS_NOTIFIED_OWNER]);
+                }
+
+                AppNotification::create([
+                    'recipient_id' => null,
+                    'role_target' => User::ROLE_OWNER,
+                    'type' => 'supplier_po_expired',
+                    'title' => "Konfirmasi Supplier Kedaluwarsa (1x24 Jam): {$locked->po_code}",
+                    'body' => "{$locked->supplier?->name} tidak menekan konfirmasi email dalam batas waktu 1x24 jam. Alert stok dibuka kembali agar Anda dapat mengirim ulang atau mengalihkan ke supplier cadangan.",
+                    'action_url' => route('owner.stock-alerts.index', ['selected' => $locked->stock_alert_id]),
+                    'payload' => ['po_code' => $locked->po_code, 'stock_alert_id' => $locked->stock_alert_id],
+                ]);
+
+                AgentAuditLog::create([
+                    'tool_name' => 'agentic_expire_unconfirmed_supplier_po',
+                    'actor_type' => 'agent',
+                    'actor_id' => null,
+                    'tier' => 2,
+                    'input_summary' => ['po_code' => $locked->po_code, 'supplier' => $locked->supplier?->code],
+                    'output_summary' => ['status' => SupplierOrder::STATUS_EXPIRED_UNCONFIRMED, 'reason' => 'Tidak dikonfirmasi dalam 1x24 jam'],
+                    'status' => 'success',
+                    'execution_ms' => 20,
+                    'created_at' => now(),
+                ]);
+
+                return true;
+            });
+
+            if ($expired) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * Ask FastAPI Agentic AI to compose the Owner status message after supplier ACCs,
+     * then deliver it onto the Owner workspace & notification center.
+     */
+    private function notifyOwnerAndManagerOfSupplierAcc(SupplierOrder $order, ?string $supplierNote = null): void
+    {
+        $order->loadMissing(['supplier', 'stockAlert']);
+
+        $supplierName = (string) ($order->supplier?->name ?? 'Mitra Pemasok');
+        $supplierEmail = (string) ($order->supplier?->email ?? '-');
+        $deliveryDate = $order->expected_delivery_date?->translatedFormat('d M Y') ?? '-';
+        $itemsSummary = collect($order->items ?? [])
+            ->map(fn (array $it): string => ($it['ingredient_name'] ?? $it['ingredient_sku'] ?? 'Bahan').' '.number_format((float) ($it['quantity'] ?? 0), 0, ',', '.').' '.($it['unit'] ?? ''))
+            ->implode(', ');
+
+        $aiResult = $this->aiService->composeSupplierConfirmedOwnerMessage($order->id, $supplierNote, [
+            'po_code' => $order->po_code,
+            'stock_alert_id' => $order->stock_alert_id,
+            'supplier_name' => $supplierName,
+            'supplier_email' => $supplierEmail,
+            'items_summary' => $itemsSummary,
+            'expected_delivery_date' => $deliveryDate,
+        ]);
+
+        $aiGenerated = (bool) ($aiResult['ai_generated'] ?? false);
+        $aiModel = (string) ($aiResult['ai_model'] ?? 'BRISE Supply Chain Agent');
+        $title = trim((string) ($aiResult['title'] ?? '')) ?: "Pesan Agentic AI: {$supplierName} Sudah ACC PO {$order->po_code}";
+        $body = trim((string) ($aiResult['message'] ?? ''));
+
+        if ($body === '') {
+            $body = "{$supplierName} sudah ACC untuk memproses permintaan stok {$order->po_code} ({$itemsSummary}) dengan target kirim {$deliveryDate}, dan akan dihubungi melalui email ({$supplierEmail}) kembali apabila dibutuhkan.";
+        }
+
+        $ownerPayload = [
+            'po_code' => $order->po_code,
+            'stock_alert_id' => $order->stock_alert_id,
+            'supplier_name' => $supplierName,
+            'supplier_email' => $supplierEmail,
+            'items_summary' => $itemsSummary,
+            'expected_delivery_date' => $deliveryDate,
+            'decision' => 'confirm',
+            'ai_generated' => $aiGenerated,
+            'ai_model' => $aiModel,
+            'confirmed_at' => now()->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i').' WIB',
+        ];
+
+        $nowTs = now();
+        AppNotification::insert([
+            [
+                'recipient_id' => null,
+                'role_target' => User::ROLE_OWNER,
+                'type' => 'supplier_confirmed',
+                'title' => $title,
+                'body' => $body,
+                'action_url' => route('owner.stock-alerts.index', ['selected' => $order->stock_alert_id]),
+                'payload' => json_encode($ownerPayload, JSON_UNESCAPED_UNICODE),
+                'created_at' => $nowTs,
+                'updated_at' => $nowTs,
+            ],
+            [
+                'recipient_id' => null,
+                'role_target' => User::ROLE_MANAGER,
+                'type' => 'supplier_confirmed',
+                'title' => "Mitra ACC Permintaan Stok {$order->po_code}",
+                'body' => "{$supplierName} telah mengonfirmasi siap memproses {$order->po_code} ({$itemsSummary}) untuk jadwal kirim {$deliveryDate}.",
+                'action_url' => route('manager.suppliers.index'),
+                'payload' => json_encode($ownerPayload, JSON_UNESCAPED_UNICODE),
+                'created_at' => $nowTs,
+                'updated_at' => $nowTs,
+            ],
+        ]);
     }
 }

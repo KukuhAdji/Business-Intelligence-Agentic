@@ -94,7 +94,20 @@ class BriseProductionFlowTest extends TestCase
             ], 200),
             '*/api/v1/supply-chain/dispatch-po/*' => Http::response([
                 'dispatched' => true,
-                'message' => 'PO berhasil dikirim ke mitra stok.',
+                'email_sent' => true,
+                'ai_generated' => true,
+                'email_subject' => 'Permintaan Pasokan Biji Kopi Arabika Ijen (PO-20261226-001)',
+                'message' => 'Alert di-ACC. Agentic AI menyusun dan mengirim email permintaan stok ke mitra pemasok.',
+            ], 200),
+            '*/api/v1/supply-chain/supplier-confirmed' => Http::response([
+                'order_id' => 1,
+                'po_code' => 'PO-20261226-001',
+                'supplier_name' => 'Kopi Nusantara Ijen',
+                'supplier_email' => 'kukuhadjipramuktilaksono@gmail.com',
+                'title' => 'Pesan Agentic AI: Kopi Nusantara Ijen Sudah ACC PO PO-20261226-001',
+                'message' => 'Kopi Nusantara Ijen sudah ACC untuk memproses permintaan stok PO-20261226-001, dan akan dihubungi kembali melalui email apabila dibutuhkan.',
+                'ai_generated' => true,
+                'ai_model' => 'NVIDIA NIM (test)',
             ], 200),
             '*/api/v1/owner/command' => Http::response([
                 'intent' => 'executive_snapshot',
@@ -112,6 +125,7 @@ class BriseProductionFlowTest extends TestCase
         $this->owner = User::factory()->create([
             'name' => 'Pemilik BRISE',
             'email' => 'owner@brise-jember.id',
+            'phone' => '087855473436',
             'role' => User::ROLE_OWNER,
             'password' => Hash::make('BriseOwner#2026!'),
         ]);
@@ -157,7 +171,7 @@ class BriseProductionFlowTest extends TestCase
             'contact_name' => 'Budi',
             'phone' => '081234567890',
             'whatsapp_number' => '6281234567890',
-            'email' => 'order@ijen.id',
+            'email' => 'kukuhadjipramuktilaksono@gmail.com',
             'lead_time_days' => 2,
             'is_active' => true,
         ]);
@@ -524,26 +538,61 @@ class BriseProductionFlowTest extends TestCase
             'expected_delivery_date' => now()->addDays(2)->toDateString(),
             'status' => SupplierOrder::STATUS_DRAFT,
             'confirmation_token_hash' => hash('sha256', $plainToken),
-            'confirmation_expires_at' => now()->addHours(72),
+            'confirmation_expires_at' => now()->addHours(24),
         ]);
 
+        // Manager cannot ACC / dispatch stock alert PO (Owner-only Tier 3).
         $this->actingAs($this->manager)
             ->post(route('owner.stock-alerts.dispatch', $order))
             ->assertForbidden();
 
+        // Owner sees draft alert on dashboard with ACC button and approves dispatch.
+        $this->actingAs($this->owner)
+            ->get(route('owner.dashboard'))
+            ->assertOk()
+            ->assertSee('ACC Alert');
+
         $this->actingAs($this->owner)
             ->post(route('owner.stock-alerts.dispatch', $order), ['note' => 'Prioritas pengiriman pagi'])
             ->assertRedirect();
+
+        $order->update(['status' => SupplierOrder::STATUS_SENT_BY_AI]);
 
         $this->actingAs($this->owner)
             ->get(route('owner.po.print', $order))
             ->assertOk()
             ->assertSee('PO-20261226-001');
 
+        // 1-click supplier email confirmation (GET /mitra/konfirmasi/{token}) within 1x24h:
+        // Immediately ACCs the PO, renders exact confirmation text + Owner WhatsApp 087855473436,
+        // and posts AI Agentic confirmation message visible on Owner dashboard & stock alerts page!
         $this->get(route('supplier.confirm.show', $plainToken))
             ->assertOk()
+            ->assertSee('Permintaan stock sudah kamu acc, silahkan hubungi owner pada nomer berikut apabila ada yang ingin disampaikan untuk koordinasi lanjut')
+            ->assertSee('087855473436')
             ->assertSee('PO-20261226-001');
 
+        $this->assertSame(SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER, $order->fresh()->status);
+        $this->assertSame(StockAlert::STATUS_CONFIRMED_BY_SUPPLIER, $alert->fresh()->status);
+
+        $this->assertDatabaseHas('notifications', [
+            'role_target' => User::ROLE_OWNER,
+            'type' => 'supplier_confirmed',
+        ]);
+
+        $this->actingAs($this->owner)
+            ->get(route('owner.dashboard'))
+            ->assertOk()
+            ->assertSee('Kopi Nusantara Ijen sudah ACC untuk memproses permintaan stok PO-20261226-001')
+            ->assertSee('akan dihubungi kembali melalui email apabila dibutuhkan');
+
+        $this->actingAs($this->owner)
+            ->get(route('owner.stock-alerts.index', ['selected' => $alert->id]))
+            ->assertOk()
+            ->assertSee('Pesan Agentic AI untuk Pemilik')
+            ->assertSee('Kopi Nusantara Ijen sudah ACC');
+
+        // Optional follow-up note via POST remains supported.
         $this->post(route('supplier.confirm.respond', $plainToken), [
             'decision' => 'confirm',
             'note' => 'Siap kirim besok pukul 09.00 WIB.',
@@ -551,6 +600,7 @@ class BriseProductionFlowTest extends TestCase
 
         $this->assertSame(SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER, $order->fresh()->status);
 
+        // Manager records physical goods receiving -> resolves stock alert and increments inventory.
         $this->actingAs($this->manager)
             ->post(route('manager.inventory.po.receive', $order))
             ->assertRedirect();
@@ -558,6 +608,43 @@ class BriseProductionFlowTest extends TestCase
         $this->assertSame(SupplierOrder::STATUS_DELIVERED, $order->fresh()->status);
         $this->assertSame(StockAlert::STATUS_RESOLVED, $alert->fresh()->status);
         $this->assertEquals(7000.0, (float) $this->coffeeBeans->fresh()->current_stock);
+
+        // Test 1x24h supplier PO expiry cleanup -> marks expired_unconfirmed and reopens alert to Owner.
+        $expiredToken = 'expired-token-po-supplier-24h';
+        $alert2 = StockAlert::create([
+            'alert_code' => 'ALT-TEST-EXP-02',
+            'forecast_run_id' => $run->id,
+            'ingredient_id' => $this->milk->id,
+            'projected_demand_30d' => 15000,
+            'projected_demand_q90' => 18000,
+            'current_stock_snapshot' => 5000,
+            'rop_suggested' => 8000,
+            'projected_stockout_date' => now()->addDays(4)->toDateString(),
+            'recommended_order_qty' => 10000,
+            'severity' => 'warning',
+            'status' => StockAlert::STATUS_PO_DISPATCHED,
+            'notified_owner_at' => now(),
+        ]);
+        $expiredOrder = SupplierOrder::create([
+            'po_code' => 'PO-20261228-EXP',
+            'supplier_id' => $this->primarySupplier->id,
+            'stock_alert_id' => $alert2->id,
+            'items' => [['ingredient_sku' => $this->milk->sku, 'ingredient_name' => $this->milk->name, 'quantity' => 5000, 'unit' => 'ml', 'unit_cost_idr' => 24, 'subtotal_idr' => 120000]],
+            'total_idr' => 120000,
+            'expected_delivery_date' => now()->addDays(2)->toDateString(),
+            'status' => SupplierOrder::STATUS_SENT_BY_AI,
+            'confirmation_token_hash' => hash('sha256', $expiredToken),
+            'confirmation_expires_at' => now()->subMinute(),
+        ]);
+
+        Artisan::call('brise:cleanup-expired-confirmations');
+        $this->assertSame(SupplierOrder::STATUS_EXPIRED_UNCONFIRMED, $expiredOrder->fresh()->status);
+        $this->assertSame(StockAlert::STATUS_NOTIFIED_OWNER, $alert2->fresh()->status);
+
+        $this->get(route('supplier.confirm.show', $expiredToken))
+            ->assertOk()
+            ->assertSee('sudah kedaluwarsa')
+            ->assertSee('087855473436');
     }
 
     public function test_5_graceful_degradation_when_fastapi_times_out_or_returns_429_or_503(): void

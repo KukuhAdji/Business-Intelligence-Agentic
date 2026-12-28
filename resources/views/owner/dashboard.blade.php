@@ -26,8 +26,8 @@
             <input id="quick-owner-cmd"
                    type="text"
                    name="cmd"
-                   placeholder="Beri perintah ke AI, misal: Eksekusi semua draf PO stok bulan depan dan hubungi mitra pemasoknya..."
-                   class="flex-1 min-h-11 bg-transparent px-3 text-sm text-[#F6F1E7] placeholder:text-[#F6F1E7]/65 focus:outline-none">
+                   placeholder="Beri perintah ke AI, misal: Tampilkan daftar draf PO stok bulan depan yang menunggu ACC..."
+                   class="flex-1 min-h-11 bg-transparent px-3 text-sm text-[#F6F1E7] placeholder:text-[#F6F1E7]/65 rounded-lg focus-visible:outline-2 focus-visible:outline-khaki focus-visible:outline-offset-2">
             <button type="submit"
                     class="min-h-11 px-5 rounded-lg bg-khaki hover:bg-[#d8c8b0] text-[#241A15] text-xs font-bold shrink-0 transition-colors">
                 Kirim ke Command Center
@@ -104,6 +104,75 @@
         </div>
     </div>
 
+    {{-- Agentic AI Messages: Supplier ACC Confirmation Feed --}}
+    <section class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 sm:p-6 shadow-xs space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h2 class="font-serif text-xl font-semibold text-ink">Pesan Agentic AI: Konfirmasi Supplier</h2>
+                <p class="text-xs text-muted-mono">
+                    Laporan langsung dari Supply Chain AI saat supplier menekan tombol konfirmasi 1x24 jam pada email permintaan stok.
+                </p>
+            </div>
+            <a href="{{ route('owner.stock-alerts.index', ['status' => 'confirmed_by_supplier']) }}"
+               class="min-h-11 inline-flex items-center px-4 rounded-xl border border-[#241A15]/18 bg-[#FAF7F1] hover:bg-sand text-xs font-semibold text-ink shrink-0 transition-colors">
+                Lihat Semua ACC Supplier
+            </a>
+        </div>
+
+        @if ($supplierAccMessages->isEmpty())
+            <div class="rounded-xl bg-[#FAF7F1] border border-[#241A15]/10 p-5 text-xs text-muted-mono">
+                Belum ada konfirmasi ACC dari supplier. Setelah Anda menyetujui (ACC) peringatan stok N-HiTS dan supplier mengklik tombol konfirmasi 1x24 jam di email, pesan Agentic AI akan tampil otomatis di sini.
+            </div>
+        @else
+            <div class="space-y-3">
+                @foreach ($supplierAccMessages as $msg)
+                    @php
+                        $payload = is_array($msg->payload) ? $msg->payload : [];
+                        $isUnread = $msg->read_at === null;
+                    @endphp
+                    <article class="rounded-xl border p-4 flex flex-col md:flex-row md:items-start justify-between gap-4 {{ $isUnread ? 'bg-[#ECFDF5] border-[#A7F3D0]' : 'bg-[#FAF7F1] border-[#241A15]/12' }}">
+                        <div class="space-y-1.5 min-w-0">
+                            <div class="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span class="px-2.5 py-0.5 rounded-full font-semibold {{ $isUnread ? 'bg-[#065F46] text-[#FAF7F1]' : 'bg-sand text-ink' }}">
+                                    {{ $isUnread ? 'Pesan Baru Agentic AI' : 'Terkonfirmasi Supplier' }}
+                                </span>
+                                @if (! empty($payload['po_code']))
+                                    <span class="font-mono font-bold text-burgundy">{{ $payload['po_code'] }}</span>
+                                @endif
+                                <span class="font-mono text-muted-mono">
+                                    {{ $msg->created_at?->timezone(config('app.timezone', 'Asia/Jakarta'))->translatedFormat('d M Y, H:i') }} WIB
+                                </span>
+                            </div>
+                            <p class="text-sm font-semibold text-ink">{{ $msg->title }}</p>
+                            <p class="text-sm text-ink/90 leading-relaxed">{{ $msg->body }}</p>
+                            @if (! empty($payload['supplier_email']))
+                                <p class="font-mono text-[11px] text-muted-mono">
+                                    Email kontak lanjutan: {{ $payload['supplier_email'] }}
+                                </p>
+                            @endif
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <a href="{{ $msg->action_url ?: route('owner.stock-alerts.index') }}"
+                               class="min-h-11 inline-flex items-center justify-center px-4 rounded-xl bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] text-xs font-semibold transition-colors">
+                                Lihat Detail PO
+                            </a>
+                            @if ($isUnread)
+                                <form method="POST" action="{{ route('notifications.read', $msg) }}">
+                                    @csrf
+                                    <button type="submit"
+                                            class="min-h-11 inline-flex items-center justify-center px-3.5 rounded-xl border border-[#241A15]/20 bg-ivory hover:bg-sand text-xs font-semibold text-ink transition-colors">
+                                        Tandai Dibaca
+                                    </button>
+                                </form>
+                            @endif
+                        </div>
+                    </article>
+                @endforeach
+            </div>
+        @endif
+    </section>
+
     {{-- Main 30-Day Quantile Fan Chart --}}
     <section class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 sm:p-6 shadow-xs space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -164,26 +233,41 @@
                             if ($order && in_array($order->status, ['confirmed_by_supplier', 'delivered'], true)) {
                                 $step = 4;
                             }
+                            $canAccNow = $order && in_array($order->status, ['draft', 'rejected_by_supplier', 'expired_unconfirmed'], true);
                         @endphp
-                        <article class="rounded-xl border border-[#241A15]/12 bg-[#FAF7F1] p-4 space-y-3">
-                            <div class="flex items-start justify-between gap-2">
-                                <div>
+                        <article class="rounded-xl border border-[#241A15]/12 bg-[#FAF7F1] p-4 space-y-3" x-data="{ accLoading: false }">
+                            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                                <div class="min-w-0">
                                     <p class="font-semibold text-sm text-ink">{{ $alert->ingredient?->name }}</p>
                                     <p class="font-mono text-[11px] text-muted-mono">
                                         {{ $alert->ingredient?->sku }} &middot; Est. Habis {{ $alert->projected_stockout_date?->translatedFormat('d M Y') ?? '-' }}
                                         &middot; {{ $order?->supplier?->name ?? $alert->ingredient?->preferredSupplier?->name ?? '-' }}
                                     </p>
                                 </div>
-                                <a href="{{ route('owner.stock-alerts.index', ['selected' => $alert->id]) }}"
-                                   class="text-xs font-semibold text-burgundy hover:underline shrink-0">
-                                    Detail PO
-                                </a>
+                                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                    @if ($canAccNow)
+                                        <form method="POST"
+                                              action="{{ route('owner.stock-alerts.dispatch', $order) }}"
+                                              @submit="accLoading = true">
+                                            @csrf
+                                            <button type="submit"
+                                                    :disabled="accLoading"
+                                                    class="min-h-11 px-4 rounded-xl bg-burgundy hover:bg-burgundy-dark disabled:opacity-60 text-[#FAF7F1] text-xs font-semibold transition-colors">
+                                                <span x-text="accLoading ? 'AI Menyusun Email...' : 'ACC Alert & Kirim Email AI'"></span>
+                                            </button>
+                                        </form>
+                                    @endif
+                                    <a href="{{ route('owner.stock-alerts.index', ['selected' => $alert->id]) }}"
+                                       class="min-h-11 inline-flex items-center px-3.5 rounded-xl border border-[#241A15]/18 bg-ivory hover:bg-sand text-xs font-semibold text-ink transition-colors">
+                                        Detail PO
+                                    </a>
+                                </div>
                             </div>
 
                             {{-- 4-Step Horizontal Tracker --}}
-                            <ol class="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
-                                @foreach ([1 => '1. N-HiTS', 2 => '2. Owner', 3 => '3. AI Mitra', 4 => '4. Konfirmasi'] as $idx => $label)
-                                    <li class="px-2 py-1.5 rounded-lg text-center border {{ $step >= $idx ? 'bg-[#065F46] text-white border-[#065F46] font-semibold' : 'bg-ivory text-muted-mono border-[#241A15]/12' }}">
+                            <ol class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-mono">
+                                @foreach ([1 => '1. N-HiTS', 2 => '2. ACC Owner', 3 => '3. Email AI', 4 => '4. ACC Mitra'] as $idx => $label)
+                                    <li class="px-2 py-1.5 rounded-lg text-center border {{ $step >= $idx ? 'bg-[#065F46] text-[#FAF7F1] border-[#065F46] font-semibold' : 'bg-ivory text-muted-mono border-[#241A15]/12' }}">
                                         {{ $label }}
                                     </li>
                                 @endforeach

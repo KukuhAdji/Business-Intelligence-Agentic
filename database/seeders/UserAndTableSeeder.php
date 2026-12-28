@@ -36,10 +36,10 @@ class UserAndTableSeeder extends Seeder
             ],
             [
                 'key' => 'auto_restock_po_plafon_idr',
-                'label' => 'Plafon Pemesanan Stok Otomatis AI ke Mitra (IDR)',
+                'label' => 'Referensi Nominal PO Stok Prioritas (IDR)',
                 'value' => ['amount' => 2500000],
                 'value_type' => 'integer',
-                'description' => 'Batas maksimal PO rutin yang boleh langsung dikirim Agentic AI ke mitra stok setelah analisa N-HiTS.',
+                'description' => 'Ambang referensi klasifikasi PO stok. Seluruh PO tetap wajib ACC Pemilik sebelum Agentic AI mengirim email ke supplier.',
             ],
             [
                 'key' => 'min_promo_margin_pct',

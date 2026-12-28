@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\SupplierOrder;
 use App\Services\SupplyChainService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,18 +15,14 @@ class SupplierConfirmationController extends Controller
 
     public function show(string $token): View
     {
-        $hash = hash('sha256', $token);
-        $order = SupplierOrder::query()
-            ->with(['supplier', 'stockAlert.ingredient'])
-            ->where('confirmation_token_hash', $hash)
-            ->firstOrFail();
-
-        $isExpired = $order->confirmation_expires_at && $order->confirmation_expires_at->isPast();
+        $result = $this->supplyChainService->confirmByEmailToken($token);
 
         return view('supplier.confirm', [
-            'order' => $order,
+            'state' => $result['state'],
+            'order' => $result['order'],
             'token' => $token,
-            'isExpired' => $isExpired,
+            'ownerContact' => $result['owner_contact'],
+            'isExpired' => $result['state'] === 'expired',
         ]);
     }
 
@@ -45,7 +40,7 @@ class SupplierConfirmationController extends Controller
         );
 
         $msg = $validated['decision'] === 'confirm'
-            ? "Terima kasih. Konfirmasi kesanggupan pengiriman untuk {$order->po_code} telah diterima oleh BRISE Coffee & Eatery Jember."
+            ? "Catatan pengiriman untuk {$order->po_code} sudah diterima. Agentic AI telah memperbarui status ke halaman Pemilik."
             : "Laporan kendala stok untuk {$order->po_code} telah diteruskan ke Pemilik BRISE agar dialihkan ke mitra cadangan.";
 
         return redirect()
