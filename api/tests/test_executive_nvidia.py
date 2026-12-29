@@ -296,6 +296,44 @@ class TestExecutiveNvidiaAgent(unittest.TestCase):
         self.assertIn("Rp 25.000.000", result["reply_text"])
         self.assertEqual("Bagaimana kondisi operasional saat ini?", result["thread_title"])
 
+    def test_owner_tool_schemas_include_complete_read_coverage(self) -> None:
+        names = {t["function"]["name"] for t in executive._executive_tool_schemas()}
+        expected_read_tools = {
+            "get_business_summary",
+            "get_sales_report",
+            "get_nhits_forecast",
+            "check_inventory_and_alerts",
+            "get_stock_movements",
+            "list_supplier_orders",
+            "list_pending_partnerships",
+            "list_action_proposals",
+            "get_audit_logs",
+            "list_active_menus",
+            "get_business_rules",
+            "check_table_availability",
+        }
+        missing = expected_read_tools - names
+        self.assertEqual(missing, set(), f"Missing owner read tools: {missing}")
+
+    def test_dispatch_supplier_orders_sanitizes_unexpected_errors(self) -> None:
+        fake_conn = MagicMock()
+        fake_cursor = MagicMock()
+        fake_cursor.fetchall.return_value = [{"id": 99, "po_code": "PO-ERR-01", "total_idr": 500000}]
+        fake_conn.cursor.return_value.__enter__.return_value = fake_cursor
+
+        with patch(
+            "app.agents.executive.dispatch_supplier_po",
+            side_effect=RuntimeError("SECRET SQL ERROR: relation missing"),
+        ):
+            res = executive._tool_dispatch_draft_supplier_orders(
+                fake_conn, order_ids=[99], owner_id=1
+            )
+
+        self.assertEqual(0, res["dispatched_count"])
+        self.assertEqual(1, len(res["blocked"]))
+        self.assertNotIn("SQL", res["blocked"][0]["reason"])
+        self.assertNotIn("SECRET", res["blocked"][0]["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

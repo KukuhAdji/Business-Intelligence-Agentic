@@ -38,9 +38,14 @@ Keamanan & Batasan Keras (TIDAK BOLEH DILANGGAR):
 Aturan kerja agentic:
 1. SELALU panggil tool yang relevan terlebih dahulu agar setiap angka berasal dari data bisnis aktual (panggil beberapa tool baca secara paralel sekaligus dalam 1 langkah agar cepat):
    - Daftar produk/menu & harga/margin -> `list_active_menus`.
+   - Laporan penjualan detail, top menu terlaris, & omzet harian -> `get_sales_report`.
+   - Prediksi Deep Learning N-HiTS (omzet atau konsumsi bahan baku 30 hari) -> `get_nhits_forecast`.
    - Ringkasan omzet/transaksi/stok/PO -> `get_business_summary` dan/atau `check_inventory_and_alerts`.
+   - Riwayat keluar-masuk/mutasi stok bahan baku -> `get_stock_movements`.
    - Daftar & eksekusi draf PO -> `list_supplier_orders`, lalu `dispatch_draft_supplier_orders` (atau `switch_fallback_supplier` untuk pindah ke mitra cadangan).
    - Proposal kemitraan -> `list_pending_partnerships`, lalu `approve_partnership_and_lock_room`.
+   - Daftar proposal aksi AI (pending/executed/rejected) -> `list_action_proposals`.
+   - Audit log permanen aktivitas AI & pengguna -> `get_audit_logs`.
    - Buat promo/bundling -> `get_business_rules` & `list_active_menus`, lalu `create_promo_proposal` (antrean persetujuan) atau `publish_menu_bundling_promo` (aktifkan langsung jika diperintahkan).
    - Keputusan proposal promo pending -> `decide_promo_proposal`.
    - Ubah batas guardrail (plafon PO, margin promo, SLA mitra) -> `update_business_guardrail`.
@@ -207,6 +212,16 @@ def _infer_intent_from_tools(executed_actions: list[dict[str, Any]]) -> str:
         return "update_business_guardrail"
     if "trigger_supply_chain_scan" in tools:
         return "supply_chain_scan"
+    if "get_sales_report" in tools:
+        return "sales_report"
+    if "get_nhits_forecast" in tools:
+        return "nhits_forecast"
+    if "get_audit_logs" in tools:
+        return "audit_logs"
+    if "list_action_proposals" in tools:
+        return "list_action_proposals"
+    if "get_stock_movements" in tools:
+        return "stock_movements"
     if "get_business_summary" in tools or "check_inventory_and_alerts" in tools:
         return "business_intelligence_summary"
     return "general_executive"
@@ -226,12 +241,22 @@ def _dispatch_executive_tool(
 ) -> dict[str, Any]:
     if name == "get_business_summary":
         return _tool_get_business_summary(conn)
+    if name == "get_sales_report":
+        return _tool_get_sales_report(conn, args)
+    if name == "get_nhits_forecast":
+        return _tool_get_nhits_forecast(conn, args)
     if name == "check_inventory_and_alerts":
         return _tool_check_inventory_and_alerts(conn)
+    if name == "get_stock_movements":
+        return _tool_get_stock_movements(conn, args)
     if name == "list_supplier_orders":
         return _tool_list_supplier_orders(conn, str(args.get("status") or ""))
     if name == "list_pending_partnerships":
         return _tool_list_pending_partnerships(conn)
+    if name == "list_action_proposals":
+        return _tool_list_action_proposals(conn, args)
+    if name == "get_audit_logs":
+        return _tool_get_audit_logs(conn, args)
     if name == "list_active_menus":
         return _tool_list_active_menus(conn, args)
     if name == "get_business_rules":
@@ -399,6 +424,310 @@ def _tool_list_supplier_orders(conn: psycopg.Connection[dict[str, Any]], status:
         ]
 
     return {"orders": orders}
+
+
+def _tool_get_sales_report(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    days = max(1, min(90, int(args.get("days") or 14)))
+    category = str(args.get("category") or "").strip()
+
+    where_parts = ["st.sold_at >= NOW() - (%s || ' days')::interval"]
+    params: list[Any] = [days]
+    if category:
+        where_parts.append("(m.category ILIKE %s OR COALESCE(m.display_category, '') ILIKE %s)")
+        like_cat = f"%{category}%"
+        params.extend([like_cat, like_cat])
+    where_sql = " AND ".join(where_parts)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT COALESCE(SUM(st.total_idr), 0) AS total_rev,
+                   COALESCE(SUM(st.quantity), 0) AS total_qty,
+                   COUNT(*) AS tx_count
+            FROM sales_transactions st
+            LEFT JOIN menu_items m ON m.id = st.menu_item_id
+            WHERE {where_sql}
+            """,
+            params,
+        )
+        totals = cur.fetchone()
+
+        cur.execute(
+            f"""
+            SELECT m.sku, m.name, COALESCE(m.display_category, m.category) AS category,
+                   SUM(st.quantity) AS qty_sold,
+                   SUM(st.total_idr) AS revenue_idr
+            FROM sales_transactions st
+            JOIN menu_items m ON m.id = st.menu_item_id
+            WHERE {where_sql}
+            GROUP BY m.id, m.sku, m.name, m.display_category, m.category
+            ORDER BY revenue_idr DESC
+            LIMIT 12
+            """,
+            params,
+        )
+        top_menus = [
+            {
+                "sku": str(r["sku"]),
+                "name": str(r["name"]),
+                "category": str(r["category"]),
+                "qty_sold": int(r["qty_sold"] or 0),
+                "revenue_idr": int(r["revenue_idr"] or 0),
+            }
+            for r in cur.fetchall()
+        ]
+
+        cur.execute(
+            f"""
+            SELECT st.sold_at::date AS sale_date,
+                   SUM(st.total_idr) AS revenue_idr,
+                   SUM(st.quantity) AS qty_sold,
+                   COUNT(*) AS tx_count
+            FROM sales_transactions st
+            LEFT JOIN menu_items m ON m.id = st.menu_item_id
+            WHERE {where_sql}
+            GROUP BY st.sold_at::date
+            ORDER BY sale_date DESC
+            LIMIT 14
+            """,
+            params,
+        )
+        daily = [
+            {
+                "date": str(r["sale_date"]),
+                "revenue_idr": int(r["revenue_idr"] or 0),
+                "qty_sold": int(r["qty_sold"] or 0),
+                "tx_count": int(r["tx_count"] or 0),
+            }
+            for r in cur.fetchall()
+        ]
+
+    return {
+        "period_days": days,
+        "category_filter": category or None,
+        "total_revenue_idr": int(totals["total_rev"] or 0),
+        "total_qty_sold": int(totals["total_qty"] or 0),
+        "transactions_count": int(totals["tx_count"] or 0),
+        "top_menus": top_menus,
+        "daily_breakdown": daily,
+    }
+
+
+def _tool_get_nhits_forecast(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    target = str(args.get("target") or "revenue").strip().lower()
+    ingredient_keyword = str(args.get("ingredient_keyword") or "").strip()
+    horizon_days = max(1, min(30, int(args.get("horizon_days") or 30)))
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, run_code, horizon_days, model_used, wape, mae, mape, confidence_status, run_at
+            FROM forecast_runs
+            WHERE status = 'completed'
+            ORDER BY run_at DESC
+            LIMIT 1
+            """
+        )
+        run = cur.fetchone()
+        if not run:
+            return {"has_forecast": False, "message": "Belum ada hasil prediksi N-HiTS yang selesai."}
+
+        run_info = {
+            "run_code": str(run["run_code"]),
+            "model_used": str(run.get("model_used") or "N-HiTS"),
+            "horizon_days": int(run.get("horizon_days") or 30),
+            "wape": float(run["wape"]) if run.get("wape") is not None else None,
+            "mae": float(run["mae"]) if run.get("mae") is not None else None,
+            "mape": float(run["mape"]) if run.get("mape") is not None else None,
+            "confidence_status": str(run.get("confidence_status") or ""),
+            "run_at": str(run["run_at"]),
+        }
+
+        if target == "ingredient" or ingredient_keyword:
+            sql = """
+                SELECT i.id, i.sku, i.name, i.unit, i.current_stock, i.reorder_point,
+                       SUM(fr.q50) AS total_q50,
+                       SUM(fr.q10) AS total_q10,
+                       SUM(fr.q90) AS total_q90
+                FROM forecast_results fr
+                JOIN ingredients i ON i.id = fr.target_id
+                WHERE fr.forecast_run_id = %s
+                  AND fr.target_type = 'ingredient'
+                  AND fr.forecast_date <= (CURRENT_DATE + %s)
+            """
+            params: list[Any] = [run["id"], horizon_days]
+            if ingredient_keyword:
+                sql += " AND (i.name ILIKE %s OR i.sku ILIKE %s)"
+                kw = f"%{ingredient_keyword}%"
+                params.extend([kw, kw])
+            sql += " GROUP BY i.id, i.sku, i.name, i.unit, i.current_stock, i.reorder_point ORDER BY total_q50 DESC LIMIT 15"
+            cur.execute(sql, params)
+            rows = [
+                {
+                    "sku": str(r["sku"]),
+                    "name": str(r["name"]),
+                    "unit": str(r["unit"]),
+                    "current_stock": float(r["current_stock"]),
+                    "reorder_point": float(r["reorder_point"]),
+                    "projected_q10": round(float(r["total_q10"] or 0), 2),
+                    "projected_q50": round(float(r["total_q50"] or 0), 2),
+                    "projected_q90": round(float(r["total_q90"] or 0), 2),
+                }
+                for r in cur.fetchall()
+            ]
+            return {"has_forecast": True, "run": run_info, "horizon_days": horizon_days, "ingredient_forecasts": rows}
+
+        cur.execute(
+            """
+            SELECT forecast_date, q10, q50, q90
+            FROM forecast_results
+            WHERE forecast_run_id = %s
+              AND target_type = 'revenue'
+              AND target_id IS NULL
+            ORDER BY forecast_date ASC
+            LIMIT %s
+            """,
+            (run["id"], horizon_days),
+        )
+        points = [
+            {
+                "date": str(r["forecast_date"]),
+                "q10_idr": int(round(float(r["q10"] or 0))),
+                "q50_idr": int(round(float(r["q50"] or 0))),
+                "q90_idr": int(round(float(r["q90"] or 0))),
+            }
+            for r in cur.fetchall()
+        ]
+        return {
+            "has_forecast": True,
+            "run": run_info,
+            "horizon_days": len(points),
+            "total_projected_q10_idr": sum(p["q10_idr"] for p in points),
+            "total_projected_q50_idr": sum(p["q50_idr"] for p in points),
+            "total_projected_q90_idr": sum(p["q90_idr"] for p in points),
+            "daily_points": points[:14],
+        }
+
+
+def _tool_get_stock_movements(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    keyword = str(args.get("ingredient_keyword") or "").strip()
+    movement_type = str(args.get("movement_type") or "").strip()
+    limit = max(1, min(50, int(args.get("limit") or 20)))
+
+    sql = """
+        SELECT sm.id, i.sku, i.name AS ingredient_name, i.unit,
+               sm.movement_type, sm.quantity, sm.reason, sm.created_at
+        FROM stock_movements sm
+        JOIN ingredients i ON i.id = sm.ingredient_id
+        WHERE 1=1
+    """
+    params: list[Any] = []
+    if keyword:
+        sql += " AND (i.name ILIKE %s OR i.sku ILIKE %s)"
+        kw = f"%{keyword}%"
+        params.extend([kw, kw])
+    if movement_type:
+        sql += " AND sm.movement_type = %s"
+        params.append(movement_type)
+    sql += " ORDER BY sm.created_at DESC LIMIT %s"
+    params.append(limit)
+
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = [
+            {
+                "sku": str(r["sku"]),
+                "ingredient_name": str(r["ingredient_name"]),
+                "movement_type": str(r["movement_type"]),
+                "quantity": float(r["quantity"]),
+                "unit": str(r["unit"]),
+                "reason": r.get("reason"),
+                "created_at": str(r["created_at"]),
+            }
+            for r in cur.fetchall()
+        ]
+
+    return {"movements_count": len(rows), "movements": rows}
+
+
+def _tool_list_action_proposals(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    status = str(args.get("status") or "").strip().lower()
+    limit = max(1, min(30, int(args.get("limit") or 15)))
+
+    sql = """
+        SELECT proposal_code, proposal_type, tier, status, title, summary,
+               confidence_level, rejection_reason, payload, created_at, decided_at
+        FROM agent_action_proposals
+    """
+    params: list[Any] = []
+    if status:
+        sql += " WHERE status = %s"
+        params.append(status)
+    sql += " ORDER BY created_at DESC LIMIT %s"
+    params.append(limit)
+
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        proposals = [
+            {
+                "proposal_code": str(p["proposal_code"]),
+                "proposal_type": str(p["proposal_type"]),
+                "tier": int(p["tier"] or 1),
+                "status": str(p["status"]),
+                "title": str(p["title"]),
+                "summary": p.get("summary"),
+                "confidence_level": p.get("confidence_level"),
+                "rejection_reason": p.get("rejection_reason"),
+                "payload": p.get("payload") or {},
+                "created_at": str(p["created_at"]),
+                "decided_at": str(p["decided_at"]) if p.get("decided_at") else None,
+            }
+            for p in cur.fetchall()
+        ]
+
+    return {"proposals_count": len(proposals), "proposals": proposals}
+
+
+def _tool_get_audit_logs(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    tool_name = str(args.get("tool_name") or "").strip()
+    status = str(args.get("status") or "").strip().lower()
+    limit = max(1, min(40, int(args.get("limit") or 20)))
+
+    sql = """
+        SELECT id, tool_name, actor_type, actor_id, tier, status,
+               input_summary, output_summary, execution_ms, created_at
+        FROM agent_audit_logs
+        WHERE 1=1
+    """
+    params: list[Any] = []
+    if tool_name:
+        sql += " AND tool_name ILIKE %s"
+        params.append(f"%{tool_name}%")
+    if status:
+        sql += " AND status = %s"
+        params.append(status)
+    sql += " ORDER BY created_at DESC LIMIT %s"
+    params.append(limit)
+
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        logs = [
+            {
+                "id": int(l["id"]),
+                "tool_name": str(l["tool_name"]),
+                "actor_type": str(l["actor_type"]),
+                "actor_id": l.get("actor_id"),
+                "tier": int(l["tier"] or 1),
+                "status": str(l["status"]),
+                "input_summary": l.get("input_summary"),
+                "output_summary": l.get("output_summary"),
+                "execution_ms": l.get("execution_ms"),
+                "created_at": str(l["created_at"]),
+            }
+            for l in cur.fetchall()
+        ]
+
+    return {"logs_count": len(logs), "logs": logs}
 
 
 def _tool_list_pending_partnerships(conn: psycopg.Connection[dict[str, Any]]) -> dict[str, Any]:
@@ -582,8 +911,13 @@ def _tool_dispatch_draft_supplier_orders(
                     "deliveries": res["deliveries"],
                 }
             )
-        except Exception as exc:
+        except ValueError as exc:
             blocked.append({"po_code": str(c["po_code"]), "reason": str(exc)})
+        except Exception:
+            blocked.append({
+                "po_code": str(c["po_code"]),
+                "reason": "Pengiriman PO sementara gagal diproses oleh sistem.",
+            })
 
     return {
         "dispatched_count": len(dispatched_orders),
@@ -1184,6 +1518,79 @@ def _executive_tool_schemas() -> list[dict[str, Any]]:
                 "name": "get_business_summary",
                 "description": "Membaca ringkasan kondisi bisnis BRISE: omzet 14 & 30 hari, proyeksi omzet N-HiTS 30 hari, jumlah transaksi, stok kritis, alert aktif, draf PO, proposal kemitraan pending, dan proposal AI pending.",
                 "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_sales_report",
+                "description": "Membaca laporan penjualan detail: total omzet, jumlah terjual, top menu terlaris, dan rincian harian dalam rentang hari tertentu (1-90 hari).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "days": {"type": "integer", "description": "Jumlah hari ke belakang (default 14, maks 90)."},
+                        "category": {"type": "string", "description": "Filter kategori menu opsional."},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_nhits_forecast",
+                "description": "Membaca hasil prediksi Deep Learning N-HiTS terbaru untuk omzet total (revenue) atau konsumsi bahan baku (ingredient) sampai 30 hari ke depan.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target": {"type": "string", "enum": ["revenue", "ingredient"], "description": "Target prediksi: revenue atau ingredient."},
+                        "ingredient_keyword": {"type": "string", "description": "Nama/SKU bahan baku jika target=ingredient."},
+                        "horizon_days": {"type": "integer", "description": "Rentang hari ke depan (default 30, maks 30)."},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_stock_movements",
+                "description": "Membaca riwayat keluar-masuk/mutasi stok bahan baku terbaru.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "ingredient_keyword": {"type": "string", "description": "Filter nama/SKU bahan baku."},
+                        "movement_type": {"type": "string", "description": "Filter tipe pergerakan stok opsional."},
+                        "limit": {"type": "integer", "description": "Jumlah baris terbaru (default 20, maks 50)."},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_action_proposals",
+                "description": "Membaca daftar proposal aksi AI (promo, PO, keputusan) beserta statusnya (pending_approval, executed, rejected).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "string", "description": "Filter status proposal opsional (pending_approval, executed, rejected)."},
+                        "limit": {"type": "integer", "description": "Jumlah baris terbaru (default 15, maks 30)."},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_audit_logs",
+                "description": "Membaca audit log permanen aktivitas AI dan pengguna (khusus Owner).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "tool_name": {"type": "string", "description": "Filter kata kunci nama tool opsional."},
+                        "status": {"type": "string", "description": "Filter status opsional (success, failed, blocked)."},
+                        "limit": {"type": "integer", "description": "Jumlah baris terbaru (default 20, maks 40)."},
+                    },
+                },
             },
         },
         {
