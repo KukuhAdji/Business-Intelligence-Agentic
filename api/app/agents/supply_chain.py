@@ -678,6 +678,11 @@ def dispatch_supplier_po(
         if not order:
             raise ValueError(f"Supplier order #{order_id} tidak ditemukan.")
 
+        if str(order.get("status") or "") in ("delivered", "confirmed_by_supplier"):
+            raise ValueError(
+                f"PO {order['po_code']} sudah berstatus {order['status']} sehingga tidak dapat dikirim ulang."
+            )
+
         if int(order["total_idr"]) > max_plafon:
             raise ValueError(
                 f"Total PO Rp {int(order['total_idr']):,} melebihi plafon guardrail Rp {max_plafon:,}.".replace(",", ".")

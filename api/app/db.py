@@ -20,6 +20,7 @@ def get_db() -> Iterator[psycopg.Connection[dict[str, Any]]]:
         settings.database_url,
         row_factory=dict_row,
         connect_timeout=10,
+        prepare_threshold=None,
     )
     try:
         yield conn

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import re
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -18,7 +20,8 @@ def generate_po_pdf(order: dict[str, Any], supplier: dict[str, Any]) -> str:
     settings = get_settings()
     po_dir = settings.resolved_po_dir()
     po_code = str(order["po_code"])
-    filename = f"{po_code}.pdf"
+    safe_po_code = re.sub(r"[^A-Za-z0-9._-]+", "_", po_code).strip("_") or "PO"
+    filename = f"{safe_po_code}.pdf"
     pdf_path: Path = po_dir / filename
 
     doc = SimpleDocTemplate(
@@ -67,21 +70,29 @@ def generate_po_pdf(order: dict[str, Any], supplier: dict[str, Any]) -> str:
         Spacer(1, 8 * mm),
     ]
 
+    sup_name = xml_escape(str(supplier.get("name") or "-"))
+    sup_pic = xml_escape(str(supplier.get("contact_name") or "-"))
+    sup_wa = xml_escape(str(supplier.get("whatsapp_number") or supplier.get("phone") or "-"))
+    sup_email = xml_escape(str(supplier.get("email") or "-"))
+    safe_po_label = xml_escape(po_code)
+    delivery_label = xml_escape(str(order.get("expected_delivery_date") or "-"))
+    status_label = xml_escape(str(order.get("status", "sent_by_ai")).upper())
+
     meta_table = Table(
         [
             [
                 Paragraph(
-                    f"<b>Pemasok Tujuan:</b><br/>{supplier.get('name', '-')}<br/>"
-                    f"PIC: {supplier.get('contact_name', '-')}<br/>"
-                    f"WA: {supplier.get('whatsapp_number') or supplier.get('phone', '-')}<br/>"
-                    f"Email: {supplier.get('email') or '-'}",
+                    f"<b>Pemasok Tujuan:</b><br/>{sup_name}<br/>"
+                    f"PIC: {sup_pic}<br/>"
+                    f"WA: {sup_wa}<br/>"
+                    f"Email: {sup_email}",
                     body_style,
                 ),
                 Paragraph(
-                    f"<b>Nomor PO:</b> {po_code}<br/>"
+                    f"<b>Nomor PO:</b> {safe_po_label}<br/>"
                     f"<b>Tanggal Terbit:</b> {datetime.now().strftime('%d %b %Y %H:%M WIB')}<br/>"
-                    f"<b>Target Pengiriman:</b> {order.get('expected_delivery_date') or '-'}<br/>"
-                    f"<b>Status:</b> {str(order.get('status', 'sent_by_ai')).upper()}",
+                    f"<b>Target Pengiriman:</b> {delivery_label}<br/>"
+                    f"<b>Status:</b> {status_label}",
                     body_style,
                 ),
             ]
@@ -145,7 +156,7 @@ def generate_po_pdf(order: dict[str, Any], supplier: dict[str, Any]) -> str:
     story.append(Spacer(1, 6 * mm))
 
     if order.get("notes"):
-        story.append(Paragraph(f"<b>Catatan Pengiriman:</b> {order['notes']}", body_style))
+        story.append(Paragraph(f"<b>Catatan Pengiriman:</b> {xml_escape(str(order['notes']))}", body_style))
         story.append(Spacer(1, 4 * mm))
 
     story.append(

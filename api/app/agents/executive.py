@@ -10,6 +10,11 @@ from typing import Any
 import psycopg
 
 from app.agents.concierge import cleanup_expired_confirmations
+from app.agents.shared_tools import (
+    tool_get_nhits_forecast as _tool_get_nhits_forecast,
+    tool_get_sales_report as _tool_get_sales_report,
+    tool_get_stock_movements as _tool_get_stock_movements,
+)
 from app.agents.nvidia_agent_runtime import (
     generate_thread_title,
     run_nvidia_agentic_loop,
@@ -114,7 +119,15 @@ def _execute_with_nvidia_agent(
             executed_actions.append({"tool": name, "args": args, "result": output})
             return output
 
-        output = _dispatch_executive_tool(conn, name=name, args=args, owner_id=owner_id)
+        if name in ("dispatch_draft_supplier_orders", "switch_fallback_supplier"):
+            try:
+                output = _dispatch_executive_tool(conn, name=name, args=args, owner_id=owner_id)
+            except Exception:
+                conn.rollback()
+                raise
+        else:
+            with conn.transaction():
+                output = _dispatch_executive_tool(conn, name=name, args=args, owner_id=owner_id)
         executed_actions.append({"tool": name, "args": args, "result": output})
 
         # Capture proof-card metadata so Command Center renders PDF/booking/promo proof cards seamlessly.
@@ -303,6 +316,7 @@ def _tool_get_business_summary(conn: psycopg.Connection[dict[str, Any]]) -> dict
             SELECT COALESCE(SUM(q50), 0) AS proj
             FROM forecast_results
             WHERE target_type = 'revenue'
+              AND target_id IS NULL
               AND forecast_run_id = (SELECT id FROM forecast_runs WHERE status = 'completed' ORDER BY run_at DESC LIMIT 1)
             """
         )
@@ -424,230 +438,6 @@ def _tool_list_supplier_orders(conn: psycopg.Connection[dict[str, Any]], status:
         ]
 
     return {"orders": orders}
-
-
-def _tool_get_sales_report(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
-    days = max(1, min(90, int(args.get("days") or 14)))
-    category = str(args.get("category") or "").strip()
-
-    where_parts = ["st.sold_at >= NOW() - (%s || ' days')::interval"]
-    params: list[Any] = [days]
-    if category:
-        where_parts.append("(m.category ILIKE %s OR COALESCE(m.display_category, '') ILIKE %s)")
-        like_cat = f"%{category}%"
-        params.extend([like_cat, like_cat])
-    where_sql = " AND ".join(where_parts)
-
-    with conn.cursor() as cur:
-        cur.execute(
-            f"""
-            SELECT COALESCE(SUM(st.total_idr), 0) AS total_rev,
-                   COALESCE(SUM(st.quantity), 0) AS total_qty,
-                   COUNT(*) AS tx_count
-            FROM sales_transactions st
-            LEFT JOIN menu_items m ON m.id = st.menu_item_id
-            WHERE {where_sql}
-            """,
-            params,
-        )
-        totals = cur.fetchone()
-
-        cur.execute(
-            f"""
-            SELECT m.sku, m.name, COALESCE(m.display_category, m.category) AS category,
-                   SUM(st.quantity) AS qty_sold,
-                   SUM(st.total_idr) AS revenue_idr
-            FROM sales_transactions st
-            JOIN menu_items m ON m.id = st.menu_item_id
-            WHERE {where_sql}
-            GROUP BY m.id, m.sku, m.name, m.display_category, m.category
-            ORDER BY revenue_idr DESC
-            LIMIT 12
-            """,
-            params,
-        )
-        top_menus = [
-            {
-                "sku": str(r["sku"]),
-                "name": str(r["name"]),
-                "category": str(r["category"]),
-                "qty_sold": int(r["qty_sold"] or 0),
-                "revenue_idr": int(r["revenue_idr"] or 0),
-            }
-            for r in cur.fetchall()
-        ]
-
-        cur.execute(
-            f"""
-            SELECT st.sold_at::date AS sale_date,
-                   SUM(st.total_idr) AS revenue_idr,
-                   SUM(st.quantity) AS qty_sold,
-                   COUNT(*) AS tx_count
-            FROM sales_transactions st
-            LEFT JOIN menu_items m ON m.id = st.menu_item_id
-            WHERE {where_sql}
-            GROUP BY st.sold_at::date
-            ORDER BY sale_date DESC
-            LIMIT 14
-            """,
-            params,
-        )
-        daily = [
-            {
-                "date": str(r["sale_date"]),
-                "revenue_idr": int(r["revenue_idr"] or 0),
-                "qty_sold": int(r["qty_sold"] or 0),
-                "tx_count": int(r["tx_count"] or 0),
-            }
-            for r in cur.fetchall()
-        ]
-
-    return {
-        "period_days": days,
-        "category_filter": category or None,
-        "total_revenue_idr": int(totals["total_rev"] or 0),
-        "total_qty_sold": int(totals["total_qty"] or 0),
-        "transactions_count": int(totals["tx_count"] or 0),
-        "top_menus": top_menus,
-        "daily_breakdown": daily,
-    }
-
-
-def _tool_get_nhits_forecast(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
-    target = str(args.get("target") or "revenue").strip().lower()
-    ingredient_keyword = str(args.get("ingredient_keyword") or "").strip()
-    horizon_days = max(1, min(30, int(args.get("horizon_days") or 30)))
-
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, run_code, horizon_days, model_used, wape, mae, mape, confidence_status, run_at
-            FROM forecast_runs
-            WHERE status = 'completed'
-            ORDER BY run_at DESC
-            LIMIT 1
-            """
-        )
-        run = cur.fetchone()
-        if not run:
-            return {"has_forecast": False, "message": "Belum ada hasil prediksi N-HiTS yang selesai."}
-
-        run_info = {
-            "run_code": str(run["run_code"]),
-            "model_used": str(run.get("model_used") or "N-HiTS"),
-            "horizon_days": int(run.get("horizon_days") or 30),
-            "wape": float(run["wape"]) if run.get("wape") is not None else None,
-            "mae": float(run["mae"]) if run.get("mae") is not None else None,
-            "mape": float(run["mape"]) if run.get("mape") is not None else None,
-            "confidence_status": str(run.get("confidence_status") or ""),
-            "run_at": str(run["run_at"]),
-        }
-
-        if target == "ingredient" or ingredient_keyword:
-            sql = """
-                SELECT i.id, i.sku, i.name, i.unit, i.current_stock, i.reorder_point,
-                       SUM(fr.q50) AS total_q50,
-                       SUM(fr.q10) AS total_q10,
-                       SUM(fr.q90) AS total_q90
-                FROM forecast_results fr
-                JOIN ingredients i ON i.id = fr.target_id
-                WHERE fr.forecast_run_id = %s
-                  AND fr.target_type = 'ingredient'
-                  AND fr.forecast_date <= (CURRENT_DATE + %s)
-            """
-            params: list[Any] = [run["id"], horizon_days]
-            if ingredient_keyword:
-                sql += " AND (i.name ILIKE %s OR i.sku ILIKE %s)"
-                kw = f"%{ingredient_keyword}%"
-                params.extend([kw, kw])
-            sql += " GROUP BY i.id, i.sku, i.name, i.unit, i.current_stock, i.reorder_point ORDER BY total_q50 DESC LIMIT 15"
-            cur.execute(sql, params)
-            rows = [
-                {
-                    "sku": str(r["sku"]),
-                    "name": str(r["name"]),
-                    "unit": str(r["unit"]),
-                    "current_stock": float(r["current_stock"]),
-                    "reorder_point": float(r["reorder_point"]),
-                    "projected_q10": round(float(r["total_q10"] or 0), 2),
-                    "projected_q50": round(float(r["total_q50"] or 0), 2),
-                    "projected_q90": round(float(r["total_q90"] or 0), 2),
-                }
-                for r in cur.fetchall()
-            ]
-            return {"has_forecast": True, "run": run_info, "horizon_days": horizon_days, "ingredient_forecasts": rows}
-
-        cur.execute(
-            """
-            SELECT forecast_date, q10, q50, q90
-            FROM forecast_results
-            WHERE forecast_run_id = %s
-              AND target_type = 'revenue'
-              AND target_id IS NULL
-            ORDER BY forecast_date ASC
-            LIMIT %s
-            """,
-            (run["id"], horizon_days),
-        )
-        points = [
-            {
-                "date": str(r["forecast_date"]),
-                "q10_idr": int(round(float(r["q10"] or 0))),
-                "q50_idr": int(round(float(r["q50"] or 0))),
-                "q90_idr": int(round(float(r["q90"] or 0))),
-            }
-            for r in cur.fetchall()
-        ]
-        return {
-            "has_forecast": True,
-            "run": run_info,
-            "horizon_days": len(points),
-            "total_projected_q10_idr": sum(p["q10_idr"] for p in points),
-            "total_projected_q50_idr": sum(p["q50_idr"] for p in points),
-            "total_projected_q90_idr": sum(p["q90_idr"] for p in points),
-            "daily_points": points[:14],
-        }
-
-
-def _tool_get_stock_movements(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
-    keyword = str(args.get("ingredient_keyword") or "").strip()
-    movement_type = str(args.get("movement_type") or "").strip()
-    limit = max(1, min(50, int(args.get("limit") or 20)))
-
-    sql = """
-        SELECT sm.id, i.sku, i.name AS ingredient_name, i.unit,
-               sm.movement_type, sm.quantity, sm.reason, sm.created_at
-        FROM stock_movements sm
-        JOIN ingredients i ON i.id = sm.ingredient_id
-        WHERE 1=1
-    """
-    params: list[Any] = []
-    if keyword:
-        sql += " AND (i.name ILIKE %s OR i.sku ILIKE %s)"
-        kw = f"%{keyword}%"
-        params.extend([kw, kw])
-    if movement_type:
-        sql += " AND sm.movement_type = %s"
-        params.append(movement_type)
-    sql += " ORDER BY sm.created_at DESC LIMIT %s"
-    params.append(limit)
-
-    with conn.cursor() as cur:
-        cur.execute(sql, params)
-        rows = [
-            {
-                "sku": str(r["sku"]),
-                "ingredient_name": str(r["ingredient_name"]),
-                "movement_type": str(r["movement_type"]),
-                "quantity": float(r["quantity"]),
-                "unit": str(r["unit"]),
-                "reason": r.get("reason"),
-                "created_at": str(r["created_at"]),
-            }
-            for r in cur.fetchall()
-        ]
-
-    return {"movements_count": len(rows), "movements": rows}
 
 
 def _tool_list_action_proposals(conn: psycopg.Connection[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
@@ -950,6 +740,9 @@ def _tool_switch_fallback_supplier(
         if not order:
             return {"switched": False, "message": "Tidak ditemukan PO aktif yang dapat dialihkan ke mitra cadangan."}
 
+        if str(order.get("status") or "") == "delivered":
+            return {"switched": False, "message": f"PO {order['po_code']} sudah diterima di gudang sehingga pemasok tidak dapat dialihkan."}
+
         cur.execute(
             "SELECT * FROM suppliers WHERE is_active = TRUE AND id != %s ORDER BY rating DESC LIMIT 1",
             (order["supplier_id"],),
@@ -964,6 +757,10 @@ def _tool_switch_fallback_supplier(
             SET supplier_id = %s,
                 status = 'draft',
                 expected_delivery_date = CURRENT_DATE + %s,
+                confirmation_token_hash = NULL,
+                confirmation_expires_at = NULL,
+                supplier_response_note = NULL,
+                supplier_responded_at = NULL,
                 notes = COALESCE(notes, '') || %s,
                 updated_at = NOW()
             WHERE id = %s
@@ -975,6 +772,11 @@ def _tool_switch_fallback_supplier(
                 order["id"],
             ),
         )
+        if order.get("stock_alert_id"):
+            cur.execute(
+                "UPDATE stock_alerts SET status = 'notified_owner', updated_at = NOW() WHERE id = %s AND status != 'resolved'",
+                (order["stock_alert_id"],),
+            )
 
     res = dispatch_supplier_po(
         conn,
@@ -1028,10 +830,16 @@ def _tool_approve_partnership_and_lock_room(
     confirm_url = f"{settings.web_app_url.rstrip('/')}/kerjasama/konfirmasi/{plain_token}"
 
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM partnership_inquiries WHERE UPPER(inquiry_code) = %s LIMIT 1", (code,))
+        cur.execute("SELECT * FROM partnership_inquiries WHERE UPPER(inquiry_code) = %s LIMIT 1 FOR UPDATE", (code,))
         inquiry = cur.fetchone()
         if not inquiry:
             return {"approved": False, "message": f"Proposal dengan kode '{code}' tidak ditemukan."}
+
+        if str(inquiry.get("status") or "") not in ("new", "clarification_pending", "pending_decision"):
+            return {
+                "approved": False,
+                "message": f"Proposal {inquiry['inquiry_code']} sudah diproses sebelumnya (status: {inquiry['status']}).",
+            }
 
         booking_code: str | None = None
         locked_table: str | None = None
@@ -1042,6 +850,8 @@ def _tool_approve_partnership_and_lock_room(
             try:
                 start_h, start_m = [int(x) for x in start_time_str.split(":")[:2]]
                 end_h, end_m = [int(x) for x in end_time_str.split(":")[:2]]
+                if not (0 <= start_h <= 23 and 0 <= start_m <= 59 and 0 <= end_h <= 23 and 0 <= end_m <= 59):
+                    raise ValueError
             except ValueError:
                 start_h, start_m, end_h, end_m = 18, 0, 21, 0
 
@@ -1266,12 +1076,24 @@ def _tool_decide_promo_proposal(
     reason = str(args.get("rejection_reason") or "").strip()
 
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM agent_action_proposals WHERE UPPER(proposal_code) = %s LIMIT 1", (code,))
+        cur.execute("SELECT * FROM agent_action_proposals WHERE UPPER(proposal_code) = %s LIMIT 1 FOR UPDATE", (code,))
         proposal = cur.fetchone()
         if not proposal:
             return {"updated": False, "message": f"Proposal {code} tidak ditemukan."}
         if proposal["status"] != "pending_approval":
             return {"updated": False, "message": f"Proposal {code} sudah berstatus {proposal['status']}."}
+
+        if decision == "approve":
+            payload_data = proposal.get("payload") if isinstance(proposal.get("payload"), dict) else {}
+            if proposal.get("proposal_type") == "promo_bundling" and payload_data.get("estimated_margin_pct") is not None:
+                rules = fetch_business_rules(conn)
+                min_margin = float(rules.get("min_promo_margin_pct", 35.0))
+                est_margin = float(payload_data["estimated_margin_pct"])
+                if est_margin < min_margin:
+                    return {
+                        "updated": False,
+                        "message": f"Diblokir guardrail: margin proposal ({est_margin}%) di bawah batas minimum ({min_margin}%).",
+                    }
 
         if decision == "reject":
             final_reason = reason or "Ditolak oleh Pemilik melalui AI Command Center."
@@ -1432,6 +1254,8 @@ def _tool_update_business_guardrail(
         raw_val = float(args["value"])
         if raw_val <= 0:
             raise ValueError
+        if key == "min_promo_margin_pct" and raw_val > 95:
+            return {"updated": False, "message": "Batas persentase margin promo tidak boleh melebihi 95%."}
         cast_val = caster(round(raw_val)) if caster is int else round(raw_val, 2)
     except Exception:
         return {"updated": False, "message": "Nilai guardrail harus berupa angka positif."}

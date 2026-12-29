@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 
+from app.agents.shared_tools import parse_iso_date
 from app.db import create_notification, record_audit_log
 from app.llm import llm_client
 
@@ -544,7 +545,8 @@ def handle_partnership_chat_turn(
     type_label = type_labels.get(event_type, "Kerja Sama Bisnis")
 
     crowd_note = ""
-    if event_type == "open_tenant" and req_date_str:
+    valid_req_date = parse_iso_date(req_date_str)
+    if event_type == "open_tenant" and valid_req_date:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -553,7 +555,7 @@ def handle_partnership_chat_turn(
                   AND target_type = 'revenue' AND target_id IS NULL AND forecast_date = %s
                 LIMIT 1
                 """,
-                (req_date_str,),
+                (valid_req_date,),
             )
             fc = cur.fetchone()
             if fc:

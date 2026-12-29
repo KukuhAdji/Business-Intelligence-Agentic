@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import hashlib
 import logging
 import secrets
 from typing import Any, AsyncIterator
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -89,18 +91,28 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
+def _allowed_cors_origins() -> list[str]:
+    origins = {"http://127.0.0.1:8000", "http://localhost:8000"}
+    raw_web = (get_settings().web_app_url or "").strip().rstrip("/")
+    if raw_web:
+        parsed = urlparse(raw_web)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            origins.add(f"{parsed.scheme}://{parsed.netloc}")
+    return sorted(origins)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_cors_origins(),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Webhook-Secret"],
 )
 
 
 def verify_service_token(authorization: str | None = Header(default=None)) -> None:
-    expected = get_settings().ai_service_token
+    expected = (get_settings().ai_service_token or "").strip()
     if not expected:
-        return
+        raise HTTPException(status_code=503, detail="AI_SERVICE_TOKEN_NOT_CONFIGURED")
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="UNAUTHORIZED_SERVICE_TOKEN")
     provided = authorization.removeprefix("Bearer ").strip()
@@ -129,7 +141,7 @@ def health_check() -> dict[str, Any]:
         "status": "healthy" if healthy else "degraded",
         "service": "brise-agent-bi-fastapi",
         "database_connected": db_ok,
-        "database_info": db_msg if db_ok else "Database unavailable",
+        "database_info": "PostgreSQL connected" if db_ok else "Database unavailable",
         "nhits_artifact_loaded": artifact_loaded,
         "nhits_model": artifact_info["model_label"],
         "nhits_artifact_info": artifact_info,
@@ -281,7 +293,15 @@ def proposals_resume(payload: ProposalResumeRequest) -> dict[str, Any]:
 
 
 @app.post("/api/v1/webhooks/supplier-response")
-def webhook_supplier_response(payload: SupplierWebhookRequest) -> dict[str, Any]:
+def webhook_supplier_response(
+    payload: SupplierWebhookRequest,
+    x_webhook_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    expected_secret = (get_settings().ai_webhook_secret or "").strip()
+    if expected_secret:
+        if not x_webhook_secret or not secrets.compare_digest(x_webhook_secret.strip(), expected_secret):
+            raise HTTPException(status_code=403, detail="INVALID_WEBHOOK_SECRET")
+
     token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -292,6 +312,25 @@ def webhook_supplier_response(payload: SupplierWebhookRequest) -> dict[str, Any]
             order = cur.fetchone()
             if not order:
                 raise HTTPException(status_code=404, detail="Token konfirmasi PO tidak ditemukan.")
+
+            if str(order.get("status") or "") == "delivered":
+                raise HTTPException(status_code=409, detail="PO sudah diterima di gudang sehingga status tidak dapat diubah.")
+
+            expires_at = order.get("confirmation_expires_at")
+            if isinstance(expires_at, datetime):
+                expires_utc = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+                if expires_utc <= datetime.now(timezone.utc) and str(order.get("status") or "") != "confirmed_by_supplier":
+                    cur.execute(
+                        "UPDATE supplier_orders SET status = 'expired_unconfirmed', updated_at = NOW() WHERE id = %s",
+                        (order["id"],),
+                    )
+                    if order.get("stock_alert_id"):
+                        cur.execute(
+                            "UPDATE stock_alerts SET status = 'notified_owner', updated_at = NOW() WHERE id = %s AND status = 'po_dispatched'",
+                            (order["stock_alert_id"],),
+                        )
+                    conn.commit()
+                    raise HTTPException(status_code=410, detail="Tautan konfirmasi PO sudah kedaluwarsa (melewati 1x24 jam).")
 
             new_status = "confirmed_by_supplier" if payload.decision == "confirm" else "rejected_by_supplier"
             note = payload.note or (
@@ -308,11 +347,17 @@ def webhook_supplier_response(payload: SupplierWebhookRequest) -> dict[str, Any]
                 """,
                 (new_status, note, order["id"]),
             )
-            if order.get("stock_alert_id") and payload.decision == "confirm":
-                cur.execute(
-                    "UPDATE stock_alerts SET status = 'confirmed_by_supplier', updated_at = NOW() WHERE id = %s",
-                    (order["stock_alert_id"],),
-                )
+            if order.get("stock_alert_id"):
+                if payload.decision == "confirm":
+                    cur.execute(
+                        "UPDATE stock_alerts SET status = 'confirmed_by_supplier', updated_at = NOW() WHERE id = %s",
+                        (order["stock_alert_id"],),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE stock_alerts SET status = 'notified_owner', updated_at = NOW() WHERE id = %s AND status != 'resolved'",
+                        (order["stock_alert_id"],),
+                    )
 
         if payload.decision == "confirm":
             conn.commit()
