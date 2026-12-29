@@ -24,94 +24,6 @@ class SalesRecordingService
     ) {}
 
     /**
-     * Record one or more menu line items atomically and deduct recipe BOM ingredients.
-     *
-     * @param  array<int, array{menu_item_id: int, quantity: int, discount_idr?: int}>  $lineItems
-     * @return array{transactions: array<int, SalesTransaction>, bom_deductions: array<int, array<string, mixed>>, total_idr: int}
-     */
-    public function recordSale(array $lineItems, string $paymentMethod, Carbon $soldAt, ?User $actor = null): array
-    {
-        $menuIds = collect($lineItems)->pluck('menu_item_id')->unique()->all();
-        $menus = MenuItem::with('recipeBoms.ingredient')->whereIn('id', $menuIds)->get()->keyBy('id');
-
-        $createdTransactions = [];
-        $deductionSummary = [];
-        $grandTotal = 0;
-
-        DB::transaction(function () use ($lineItems, $menus, $paymentMethod, $soldAt, $actor, &$createdTransactions, &$deductionSummary, &$grandTotal): void {
-            foreach ($lineItems as $line) {
-                $menu = $menus->get((int) $line['menu_item_id']);
-                if (! $menu) {
-                    continue;
-                }
-
-                $qty = max(1, (int) $line['quantity']);
-                $discount = max(0, (int) ($line['discount_idr'] ?? 0));
-                $gross = $menu->price_idr * $qty;
-                $totalIdr = max(0, $gross - $discount);
-                $grandTotal += $totalIdr;
-
-                $tx = SalesTransaction::create([
-                    'transaction_code' => 'TRX-'.$soldAt->format('YmdHis').'-'.Str::upper(Str::random(4)),
-                    'menu_item_id' => $menu->id,
-                    'quantity' => $qty,
-                    'unit_price_idr' => $menu->price_idr,
-                    'total_idr' => $totalIdr,
-                    'discount_idr' => $discount,
-                    'payment_method' => $paymentMethod,
-                    'sold_at' => $soldAt,
-                    'recorded_by' => $actor?->id,
-                ]);
-
-                $createdTransactions[] = $tx;
-
-                foreach ($menu->recipeBoms as $bom) {
-                    /** @var Ingredient|null $ingredient */
-                    $ingredient = Ingredient::whereKey($bom->ingredient_id)->lockForUpdate()->first();
-                    if (! $ingredient) {
-                        continue;
-                    }
-
-                    $deduct = round((float) $bom->quantity_required * $qty, 3);
-                    $newStock = max(0.0, round((float) $ingredient->current_stock - $deduct, 3));
-                    $ingredient->update(['current_stock' => $newStock]);
-
-                    StockMovement::create([
-                        'ingredient_id' => $ingredient->id,
-                        'movement_type' => 'sale_deduction',
-                        'quantity_delta' => -$deduct,
-                        'stock_after' => $newStock,
-                        'reference_type' => 'sales_transaction',
-                        'reference_id' => $tx->id,
-                        'notes' => "Pemotongan BOM otomatis: {$qty}x {$menu->name} ({$tx->transaction_code})",
-                        'occurred_at' => $soldAt,
-                        'created_by' => $actor?->id,
-                    ]);
-
-                    $key = $ingredient->sku;
-                    if (! isset($deductionSummary[$key])) {
-                        $deductionSummary[$key] = [
-                            'sku' => $ingredient->sku,
-                            'name' => $ingredient->name,
-                            'unit' => $ingredient->unit,
-                            'deducted' => 0.0,
-                            'stock_after' => $newStock,
-                        ];
-                    }
-                    $deductionSummary[$key]['deducted'] = round($deductionSummary[$key]['deducted'] + $deduct, 3);
-                    $deductionSummary[$key]['stock_after'] = $newStock;
-                }
-            }
-        });
-
-        return [
-            'transactions' => $createdTransactions,
-            'bom_deductions' => array_values($deductionSummary),
-            'total_idr' => $grandTotal,
-        ];
-    }
-
-    /**
      * Parse an uploaded POS CSV or XLSX file, validate SKUs + daily timestamps for N-HiTS readiness,
      * and check for existing duplicate transactions in the covered date window.
      *
@@ -387,7 +299,7 @@ class SalesRecordingService
             $totalIdr += $lineTotal;
 
             $salesInsertPayloads[] = [
-                'transaction_code' => 'TRX-'.$soldAt->format('YmdHis').'-'.Str::upper(Str::random(4)),
+                'transaction_code' => 'TRX-'.$soldAt->format('YmdHis').'-'.Str::upper(Str::random(8)),
                 'menu_item_id' => $menu->id,
                 'quantity' => $qty,
                 'unit_price_idr' => $menu->price_idr,

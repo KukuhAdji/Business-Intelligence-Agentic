@@ -225,7 +225,7 @@
                                         :disabled="busy"
                                         @click="$dispatch('brise-confirm', {
                                             title: 'Konfirmasi Penerimaan Barang',
-                                            message: 'Pastikan barang fisik untuk {{ $order->po_code }} dari {{ addslashes($order->supplier?->name ?? 'pemasok') }} sudah sesuai. Stok gudang akan bertambah otomatis.',
+                                            message: 'Pastikan barang fisik untuk ' + @js($order->po_code) + ' dari ' + @js($order->supplier?->name ?? 'pemasok') + ' sudah sesuai. Stok gudang akan bertambah otomatis.',
                                             confirmText: 'Ya, Terima Barang',
                                             variant: 'success',
                                             onConfirm: () => { busy = true; $refs.receiveForm{{ $order->id }}.submit(); }

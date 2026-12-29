@@ -65,6 +65,13 @@ class SupplyChainService
     {
         $startedAt = microtime(true);
 
+        $freshOrder = $order->fresh();
+        if ($freshOrder && in_array($freshOrder->status, [SupplierOrder::STATUS_DELIVERED, SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER], true)) {
+            throw ValidationException::withMessages([
+                'order' => "PO {$freshOrder->po_code} sudah berstatus {$freshOrder->status} sehingga tidak dapat dikirim ulang.",
+            ]);
+        }
+
         $order->update([
             'approved_by_owner' => $owner->id,
             'approved_at' => now(),
@@ -124,8 +131,26 @@ class SupplyChainService
     {
         $startedAt = microtime(true);
 
+        if (! $fallbackSupplier->is_active) {
+            throw ValidationException::withMessages([
+                'supplier_id' => "Mitra pemasok {$fallbackSupplier->name} sedang tidak aktif.",
+            ]);
+        }
+
         DB::transaction(function () use ($order, $fallbackSupplier, $owner): void {
-            $locked = SupplierOrder::query()->lockForUpdate()->findOrFail($order->id);
+            $locked = SupplierOrder::query()->with('stockAlert')->lockForUpdate()->findOrFail($order->id);
+
+            if ($locked->status === SupplierOrder::STATUS_DELIVERED) {
+                throw ValidationException::withMessages([
+                    'order' => "PO {$locked->po_code} sudah diterima sehingga pemasok tidak dapat dialihkan.",
+                ]);
+            }
+
+            if ((int) $locked->supplier_id === (int) $fallbackSupplier->id) {
+                throw ValidationException::withMessages([
+                    'supplier_id' => 'Pilih mitra pemasok yang berbeda dari pemasok saat ini.',
+                ]);
+            }
 
             $locked->update([
                 'supplier_id' => $fallbackSupplier->id,
@@ -133,10 +158,16 @@ class SupplyChainService
                 'expected_delivery_date' => now()->addDays(max(1, (int) $fallbackSupplier->lead_time_days))->toDateString(),
                 'approved_by_owner' => $owner->id,
                 'approved_at' => now(),
+                'confirmation_token_hash' => null,
+                'confirmation_expires_at' => null,
                 'supplier_response_note' => null,
                 'supplier_responded_at' => null,
                 'notes' => trim(($locked->notes ? $locked->notes.' | ' : '')."Dialihkan ke mitra cadangan {$fallbackSupplier->name} oleh {$owner->name}."),
             ]);
+
+            if ($locked->stockAlert && $locked->stockAlert->status !== StockAlert::STATUS_RESOLVED) {
+                $locked->stockAlert->update(['status' => StockAlert::STATUS_NOTIFIED_OWNER]);
+            }
         });
 
         AgentAuditLog::create([
@@ -177,6 +208,12 @@ class SupplyChainService
             if ($locked->status === SupplierOrder::STATUS_DELIVERED) {
                 throw ValidationException::withMessages([
                     'order' => "PO {$locked->po_code} sudah pernah dicatat diterima.",
+                ]);
+            }
+
+            if (! in_array($locked->status, [SupplierOrder::STATUS_SENT_BY_AI, SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER], true)) {
+                throw ValidationException::withMessages([
+                    'order' => "PO {$locked->po_code} belum dikirim atau sedang tidak aktif sehingga belum dapat dicatat diterima.",
                 ]);
             }
 
@@ -367,6 +404,12 @@ class SupplyChainService
             if (! $order) {
                 throw ValidationException::withMessages([
                     'token' => 'Tautan konfirmasi PO tidak ditemukan atau tidak valid.',
+                ]);
+            }
+
+            if ($order->status === SupplierOrder::STATUS_DELIVERED) {
+                throw ValidationException::withMessages([
+                    'token' => "PO {$order->po_code} sudah diterima di gudang BRISE sehingga statusnya tidak dapat diubah lagi.",
                 ]);
             }
 

@@ -54,7 +54,7 @@
 
         <x-stat-card
             label="Margin Kotor (30 Hari)"
-            :value="$grossMarginPct !== null ? $grossMarginPct.'%' : '—'"
+            :value="$grossMarginPct !== null ? $grossMarginPct.'%' : '-'"
             :badge="$grossMarginPct !== null && $grossMarginPct >= 50 ? 'Sehat' : ($grossMarginPct !== null ? 'Pantau' : 'Belum Ada')"
             :badgeVariant="$grossMarginPct !== null && $grossMarginPct >= 50 ? 'success' : ($grossMarginPct !== null ? 'warning' : 'neutral')"
             :valueClass="$grossMarginPct !== null && $grossMarginPct >= 50 ? 'text-[#065F46]' : 'text-ink'">
@@ -74,10 +74,10 @@
 
         <x-stat-card
             label="Pengajuan Kerja Sama"
-            :value="$pendingPartnerships->count()"
+            :value="$pendingPartnershipsCount ?? $pendingPartnerships->count()"
             unit="proposal"
-            :badge="$pendingPartnerships->isNotEmpty() ? 'Menunggu ACC' : 'Kosong'"
-            :badgeVariant="$pendingPartnerships->isNotEmpty() ? 'warning' : 'neutral'">
+            :badge="($pendingPartnershipsCount ?? $pendingPartnerships->count()) > 0 ? 'Menunggu ACC' : 'Kosong'"
+            :badgeVariant="($pendingPartnershipsCount ?? $pendingPartnerships->count()) > 0 ? 'warning' : 'neutral'">
             <a href="{{ route('owner.decisions.index') }}" class="font-semibold text-burgundy hover:underline">
                 Tinjau di Keputusan &amp; Kebijakan
             </a>
@@ -229,7 +229,7 @@
                                                     :disabled="accLoading"
                                                     @click="$dispatch('brise-confirm', {
                                                         title: 'Setujui & Kirim Email ke Pemasok?',
-                                                        message: 'Sistem akan mengirim email permintaan pasokan {{ $order->po_code }} ke {{ addslashes($order->supplier?->name ?? 'pemasok') }} dengan batas konfirmasi 1x24 jam.',
+                                                        message: 'Sistem akan mengirim email permintaan pasokan ' + @js($order->po_code) + ' ke ' + @js($order->supplier?->name ?? 'pemasok') + ' dengan batas konfirmasi 1x24 jam.',
                                                         confirmText: 'Ya, ACC & Kirim Email',
                                                         variant: 'brand',
                                                         onConfirm: () => { accLoading = true; $refs.accForm{{ $order->id }}.submit(); }

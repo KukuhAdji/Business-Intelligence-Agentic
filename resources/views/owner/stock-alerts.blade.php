@@ -247,32 +247,41 @@
                             {{-- Direct Owner ACC & Fallback Supplier Commands --}}
                             @if ($activeOrder->status !== 'delivered')
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#241A15]/10">
-                                    <form method="POST"
-                                          action="{{ route('owner.stock-alerts.dispatch', $activeOrder) }}"
-                                          x-data="{ dispatching: false }"
-                                          class="space-y-2.5">
-                                        @csrf
-                                        <label for="dispatch_note" class="block text-xs font-semibold text-ink">
-                                            ACC Alert &amp; Catatan ke Pemasok (Opsional)
-                                        </label>
-                                        <input id="dispatch_note" type="text" name="note" placeholder="Catatan opsional untuk disisipkan di email"
-                                               class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-3 text-xs text-ink">
-                                        <button type="button"
-                                                :disabled="dispatching"
-                                                @click="$dispatch('brise-confirm', {
-                                                    title: 'ACC Alert & Kirim Email ke Pemasok?',
-                                                    message: 'Email permintaan pasokan ' + @js($activeOrder->po_code) + ' akan dikirim ke ' + @js($activeOrder->supplier?->name ?? 'pemasok') + ' (' + @js($activeOrder->supplier?->email ?? '-') + ').',
-                                                    confirmText: 'Ya, Kirim Email',
-                                                    variant: 'brand',
-                                                    onConfirm: () => { dispatching = true; $el.closest('form').submit(); }
-                                                })"
-                                                class="w-full min-h-11 px-4 rounded-xl bg-burgundy hover:bg-burgundy-dark disabled:opacity-60 text-[#FAF7F1] text-xs font-semibold transition-colors">
-                                            <span x-text="dispatching ? 'Menyusun & Mengirim Email...' : '{{ $activeOrder->status === 'sent_by_ai' ? 'Kirim Ulang Email AI (1x24 Jam)' : 'ACC Alert & Kirim Email AI ke Supplier' }}'"></span>
-                                        </button>
-                                        <p class="text-[11px] text-muted-mono">
-                                            Agentic AI menyusun email dinamis (bukan template statis) dengan tombol konfirmasi 1x24 jam ke {{ $activeOrder->supplier?->email ?? '-' }}.
-                                        </p>
-                                    </form>
+                                    @if ($activeOrder->status === 'confirmed_by_supplier')
+                                        <div class="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 text-xs text-[#065F46] space-y-1.5 flex flex-col justify-center">
+                                            <p class="font-semibold">PO Sudah Dikonfirmasi Pemasok</p>
+                                            <p class="leading-relaxed">
+                                                Email permintaan pasokan telah di-ACC oleh {{ $activeOrder->supplier?->name }}. Tunggu penerimaan barang fisik dicatat oleh Manager, atau gunakan panel di samping jika perlu mengalihkan ke pemasok cadangan.
+                                            </p>
+                                        </div>
+                                    @else
+                                        <form method="POST"
+                                              action="{{ route('owner.stock-alerts.dispatch', $activeOrder) }}"
+                                              x-data="{ dispatching: false }"
+                                              class="space-y-2.5">
+                                            @csrf
+                                            <label for="dispatch_note" class="block text-xs font-semibold text-ink">
+                                                ACC Alert &amp; Catatan ke Pemasok (Opsional)
+                                            </label>
+                                            <input id="dispatch_note" type="text" name="note" placeholder="Catatan opsional untuk disisipkan di email"
+                                                   class="w-full min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-3 text-xs text-ink">
+                                            <button type="button"
+                                                    :disabled="dispatching"
+                                                    @click="$dispatch('brise-confirm', {
+                                                        title: 'ACC Alert & Kirim Email ke Pemasok?',
+                                                        message: 'Email permintaan pasokan ' + @js($activeOrder->po_code) + ' akan dikirim ke ' + @js($activeOrder->supplier?->name ?? 'pemasok') + ' (' + @js($activeOrder->supplier?->email ?? '-') + ').',
+                                                        confirmText: 'Ya, Kirim Email',
+                                                        variant: 'brand',
+                                                        onConfirm: () => { dispatching = true; $el.closest('form').submit(); }
+                                                    })"
+                                                    class="w-full min-h-11 px-4 rounded-xl bg-burgundy hover:bg-burgundy-dark disabled:opacity-60 text-[#FAF7F1] text-xs font-semibold transition-colors">
+                                                <span x-text="dispatching ? 'Menyusun & Mengirim Email...' : '{{ $activeOrder->status === 'sent_by_ai' ? 'Kirim Ulang Email AI (1x24 Jam)' : 'ACC Alert & Kirim Email AI ke Supplier' }}'"></span>
+                                            </button>
+                                            <p class="text-[11px] text-muted-mono">
+                                                Agentic AI menyusun email dinamis (bukan template statis) dengan tombol konfirmasi 1x24 jam ke {{ $activeOrder->supplier?->email ?? '-' }}.
+                                            </p>
+                                        </form>
+                                    @endif
 
                                     <form method="POST"
                                           action="{{ route('owner.stock-alerts.switch-supplier', $activeOrder) }}"

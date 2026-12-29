@@ -178,8 +178,8 @@ class ManagerDashboardController extends Controller
             ->get();
 
         // Chart 5: Room occupancy today (doughnut)
-        $totalTables = CafeTable::query()->count();
-        $bookedTableCount = $todayReservations->pluck('cafe_table_id')->filter()->unique()->count();
+        $totalTables = CafeTable::query()->where('status', '!=', 'maintenance')->count();
+        $bookedTableCount = $todayReservations->pluck('table_id')->filter()->unique()->count();
         $availableTableCount = max(0, $totalTables - $bookedTableCount);
         $occupancyPct = $totalTables > 0 ? (int) round(($bookedTableCount / $totalTables) * 100) : 0;
 

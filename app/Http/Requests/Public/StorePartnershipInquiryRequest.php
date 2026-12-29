@@ -25,7 +25,7 @@ class StorePartnershipInquiryRequest extends FormRequest
             'contact_name' => ['required', 'string', 'max:100'],
             'contact_email' => ['required', 'email:rfc', 'max:120'],
             'contact_phone' => ['required', 'string', 'max:40'],
-            'company_profile_url' => ['nullable', 'url', 'max:255'],
+            'company_profile_url' => ['nullable', 'url:http,https', 'max:255'],
             'event_title' => ['required', 'string', 'max:180'],
             'event_type' => ['required', 'string', Rule::in($allowedTypes)],
             'requested_date' => ['nullable', 'date', 'after_or_equal:today'],

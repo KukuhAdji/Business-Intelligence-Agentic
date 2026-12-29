@@ -119,14 +119,13 @@ class ReservationBookingService
         $query = CafeTable::query()
             ->where('status', '!=', 'maintenance')
             ->where('capacity', '>=', $partySize)
-            ->whereNotIn('id', $busyTableIds)
-            ->orderBy('capacity');
+            ->whereNotIn('id', $busyTableIds);
 
         if ($preferredArea !== null && $preferredArea !== '') {
             $query->orderByRaw('CASE WHEN area = ? THEN 0 ELSE 1 END', [$preferredArea]);
         }
 
-        return $query->get(['id', 'code', 'name', 'capacity', 'area', 'status']);
+        return $query->orderBy('capacity')->get(['id', 'code', 'name', 'capacity', 'area', 'status']);
     }
 
     /**
@@ -262,15 +261,12 @@ class ReservationBookingService
                 );
 
                 if (! $lockedTable) {
-                    $durationMinutes = max(60, (int) $startTime->diffInMinutes($endTime));
-                    $alternatives = $this->suggestAlternativeSlots($startTime, $durationMinutes, $partySize, $preferredArea);
-
                     return [
                         'success' => false,
                         'conflict' => true,
                         'reservation' => null,
                         'routing' => $routing,
-                        'alternatives' => $alternatives,
+                        'alternatives' => [],
                         'message' => 'Maaf, tidak ada ruangan tersedia yang memenuhi kapasitas dan jam tersebut. Silakan pilih jadwal alternatif atau sesuaikan kapasitas.',
                     ];
                 }
@@ -313,7 +309,13 @@ class ReservationBookingService
         }
 
         if (! $txResult['success'] || ! $txResult['reservation']) {
+            $durationMinutes = max(60, (int) $startTime->diffInMinutes($endTime));
+            $alternatives = $txResult['conflict']
+                ? $this->suggestAlternativeSlots($startTime, $durationMinutes, $partySize, $preferredArea)
+                : [];
+
             return array_merge($txResult, [
+                'alternatives' => $alternatives,
                 'email_sent' => false,
                 'email_error' => null,
             ]);
@@ -626,14 +628,13 @@ class ReservationBookingService
 
         $candidateQuery = CafeTable::query()
             ->where('status', '!=', 'maintenance')
-            ->where('capacity', '>=', $partySize)
-            ->orderBy('capacity');
+            ->where('capacity', '>=', $partySize);
 
         if ($preferredArea !== null && $preferredArea !== '') {
             $candidateQuery->orderByRaw('CASE WHEN area = ? THEN 0 ELSE 1 END', [$preferredArea]);
         }
 
-        $candidates = $candidateQuery->lockForUpdate()->get();
+        $candidates = $candidateQuery->orderBy('capacity')->lockForUpdate()->get();
 
         foreach ($candidates as $table) {
             $conflict = Reservation::query()

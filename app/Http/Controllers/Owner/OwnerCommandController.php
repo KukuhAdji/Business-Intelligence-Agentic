@@ -14,6 +14,8 @@ use App\Models\StockAlert;
 use App\Models\SupplierOrder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -239,54 +241,107 @@ class OwnerCommandController extends Controller
 
     public function decideProposal(Request $request, AgentActionProposal $proposal): JsonResponse
     {
+        Gate::authorize('decide', $proposal);
+
         $validated = $request->validate([
             'decision' => ['required', 'in:approve,reject'],
             'rejection_reason' => ['nullable', 'string', 'max:500'],
         ]);
 
-        if ($proposal->status !== AgentActionProposal::STATUS_PENDING_APPROVAL) {
-            return response()->json([
-                'message' => 'Proposal ini sudah diproses sebelumnya.',
-                'status' => $proposal->status,
-            ], 422);
-        }
-
         $decision = (string) $validated['decision'];
         $owner = $request->user();
         $rejectionReason = null;
 
-        if ($decision === 'reject') {
-            $rejectionReason = trim((string) ($validated['rejection_reason'] ?? '')) ?: 'Ditolak oleh Pemilik.';
-            $proposal->update([
-                'status' => AgentActionProposal::STATUS_REJECTED,
-                'rejection_reason' => $rejectionReason,
-                'decided_by' => $owner->id,
-                'decided_at' => now(),
+        $txOutcome = DB::transaction(function () use ($proposal, $decision, $validated, $owner, &$rejectionReason): array {
+            /** @var AgentActionProposal $locked */
+            $locked = AgentActionProposal::query()->lockForUpdate()->findOrFail($proposal->id);
+
+            if ($locked->status !== AgentActionProposal::STATUS_PENDING_APPROVAL) {
+                return [
+                    'error' => 'Proposal ini sudah diproses sebelumnya.',
+                    'status_code' => 422,
+                    'proposal' => $locked,
+                ];
+            }
+
+            if ($decision === 'approve') {
+                $guardrailError = $this->validateProposalGuardrails($locked);
+                if ($guardrailError !== null) {
+                    AgentAuditLog::create([
+                        'tool_name' => 'owner_proposal_decision',
+                        'actor_type' => 'user',
+                        'actor_id' => $owner->id,
+                        'tier' => $locked->tier ?? 2,
+                        'status' => 'blocked',
+                        'input_summary' => ['proposal_code' => $locked->proposal_code, 'decision' => $decision],
+                        'output_summary' => ['reason' => $guardrailError],
+                        'execution_ms' => 1,
+                        'created_at' => now(),
+                    ]);
+
+                    return [
+                        'error' => $guardrailError,
+                        'status_code' => 422,
+                        'proposal' => $locked,
+                    ];
+                }
+
+                $locked->update([
+                    'status' => AgentActionProposal::STATUS_EXECUTED,
+                    'decided_by' => $owner->id,
+                    'decided_at' => now(),
+                    'executed_at' => now(),
+                ]);
+            } else {
+                $rejectionReason = trim(strip_tags((string) ($validated['rejection_reason'] ?? ''))) ?: 'Ditolak oleh Pemilik.';
+                $locked->update([
+                    'status' => AgentActionProposal::STATUS_REJECTED,
+                    'rejection_reason' => $rejectionReason,
+                    'decided_by' => $owner->id,
+                    'decided_at' => now(),
+                ]);
+
+                AgentMemory::create([
+                    'category' => 'rejection_reason',
+                    'reference_type' => AgentActionProposal::class,
+                    'reference_id' => $locked->id,
+                    'content' => $rejectionReason,
+                    'metadata' => [
+                        'proposal_code' => $locked->proposal_code,
+                        'proposal_type' => $locked->proposal_type,
+                    ],
+                    'created_by' => $owner->id,
+                ]);
+            }
+
+            AgentAuditLog::create([
+                'tool_name' => 'owner_proposal_decision',
+                'actor_type' => 'user',
+                'actor_id' => $owner->id,
+                'tier' => $locked->tier ?? 2,
+                'status' => 'success',
+                'input_summary' => ['proposal_code' => $locked->proposal_code, 'decision' => $decision],
+                'output_summary' => ['status' => $locked->status, 'title' => $locked->title],
+                'execution_ms' => 1,
+                'created_at' => now(),
             ]);
 
-            AgentMemory::create([
-                'category' => 'rejection_reason',
-                'reference_type' => AgentActionProposal::class,
-                'reference_id' => $proposal->id,
-                'content' => $rejectionReason,
-                'metadata' => [
-                    'proposal_code' => $proposal->proposal_code,
-                    'proposal_type' => $proposal->proposal_type,
-                ],
-                'created_by' => $owner->id,
-            ]);
-        } else {
-            $proposal->update([
-                'status' => AgentActionProposal::STATUS_EXECUTED,
-                'decided_by' => $owner->id,
-                'decided_at' => now(),
-                'executed_at' => now(),
-            ]);
+            return ['error' => null, 'status_code' => 200, 'proposal' => $locked->fresh()];
+        });
+
+        /** @var AgentActionProposal $updated */
+        $updated = $txOutcome['proposal'];
+
+        if ($txOutcome['error'] !== null) {
+            return response()->json([
+                'message' => $txOutcome['error'],
+                'status' => $updated->status,
+            ], $txOutcome['status_code']);
         }
 
-        if ($proposal->ai_proposal_ref) {
+        if ($updated->ai_proposal_ref) {
             $this->aiService->resumeProposalDecision(
-                aiProposalRef: $proposal->ai_proposal_ref,
+                aiProposalRef: $updated->ai_proposal_ref,
                 decision: $decision,
                 editedPayload: null,
                 rejectionReason: $rejectionReason,
@@ -294,23 +349,34 @@ class OwnerCommandController extends Controller
             );
         }
 
-        AgentAuditLog::create([
-            'tool_name' => 'owner_proposal_decision',
-            'actor_type' => 'user',
-            'actor_id' => $owner->id,
-            'tier' => $proposal->tier ?? 2,
-            'status' => 'success',
-            'input_summary' => ['proposal_code' => $proposal->proposal_code, 'decision' => $decision],
-            'output_summary' => ['status' => $proposal->status, 'title' => $proposal->title],
-            'execution_ms' => 1,
-            'created_at' => now(),
-        ]);
-
         return response()->json([
-            'id' => $proposal->id,
-            'proposal_code' => $proposal->proposal_code,
-            'status' => $proposal->status,
+            'id' => $updated->id,
+            'proposal_code' => $updated->proposal_code,
+            'status' => $updated->status,
         ]);
+    }
+
+    private function validateProposalGuardrails(AgentActionProposal $proposal): ?string
+    {
+        $payload = is_array($proposal->payload) ? $proposal->payload : [];
+
+        if ($proposal->proposal_type === 'promo_bundling' && isset($payload['estimated_margin_pct'])) {
+            $minMargin = (float) BusinessRule::getScalar('min_promo_margin_pct', 35.0);
+            $estMargin = (float) $payload['estimated_margin_pct'];
+            if ($estMargin < $minMargin) {
+                return "Diblokir guardrail: estimasi margin promo ({$estMargin}%) di bawah batas minimum ({$minMargin}%).";
+            }
+        }
+
+        if ($proposal->proposal_type === 'po' && isset($payload['total_idr'])) {
+            $plafonPo = (int) BusinessRule::getScalar('plafon_po_idr', 15_000_000);
+            $totalIdr = (int) $payload['total_idr'];
+            if ($totalIdr > $plafonPo) {
+                return 'Diblokir guardrail: nilai PO Rp '.number_format($totalIdr, 0, ',', '.').' melebihi plafon Rp '.number_format($plafonPo, 0, ',', '.').'.';
+            }
+        }
+
+        return null;
     }
 
     public function renameThread(Request $request, string $threadId): JsonResponse

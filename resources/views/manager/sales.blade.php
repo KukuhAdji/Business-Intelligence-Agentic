@@ -365,7 +365,7 @@
                                     <button type="button"
                                             @click="$dispatch('brise-confirm', {
                                                 title: 'Hapus Catatan Transaksi',
-                                                message: 'Hapus transaksi {{ $tx->transaction_code }} ({{ addslashes($tx->menuItem?->name ?? 'Menu') }}) dari riwayat penjualan?',
+                                                message: 'Hapus transaksi ' + @js($tx->transaction_code) + ' (' + @js($tx->menuItem?->name ?? 'Menu') + ') dari riwayat penjualan?',
                                                 confirmText: 'Ya, Hapus',
                                                 variant: 'danger',
                                                 onConfirm: () => $refs.delTx{{ $tx->id }}.submit()

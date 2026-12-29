@@ -19,7 +19,7 @@
             Pengajuan <span class="italic text-burgundy">Kerja Sama Bisnis.</span>
         </h1>
         <p class="text-sm text-muted-mono max-w-2xl leading-relaxed">
-            Ajukan proposal kemitraan strategis bersama BRISE Coffee &amp; Eatery Jember — mulai dari <strong>Sponsorship</strong>, <strong>Mitra Supplier</strong>, <strong>Investor</strong>, hingga <strong>Open Tenant</strong>. Untuk reservasi meja atau ruang acara pribadi, silakan gunakan halaman <a href="{{ route('customer.booking') }}" class="text-burgundy font-semibold underline hover:text-burgundy-dark">Booking Tempat</a>.
+            Ajukan proposal kemitraan strategis bersama BRISE Coffee &amp; Eatery Jember, mulai dari <strong>Sponsorship</strong>, <strong>Mitra Supplier</strong>, <strong>Investor</strong>, hingga <strong>Open Tenant</strong>. Untuk reservasi meja atau ruang acara pribadi, silakan gunakan halaman <a href="{{ route('customer.booking') }}" class="text-burgundy font-semibold underline hover:text-burgundy-dark">Booking Tempat</a>.
         </p>
     </div>
 
@@ -109,19 +109,19 @@
             <div class="p-4 border-t border-[#241A15]/10 space-y-2.5 bg-ivory rounded-b-2xl">
                 <div class="flex flex-wrap gap-1.5">
                     <button type="button" @click="selectedType = 'sponsorship'; ask('Bagaimana skema sponsorship dan benefit branding di BRISE?')"
-                            class="min-h-10 px-3 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
+                            class="min-h-11 px-3.5 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
                         Skema Sponsorship
                     </button>
                     <button type="button" @click="selectedType = 'supplier'; ask('Apa saja kebutuhan bahan baku dan syarat menjadi mitra supplier BRISE?')"
-                            class="min-h-10 px-3 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
+                            class="min-h-11 px-3.5 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
                         Syarat Supplier
                     </button>
                     <button type="button" @click="selectedType = 'investor'; ask('Apakah BRISE membuka peluang kerja sama investor atau ekspansi cabang?')"
-                            class="min-h-10 px-3 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
+                            class="min-h-11 px-3.5 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
                         Peluang Investor
                     </button>
                     <button type="button" @click="selectedType = 'open_tenant'; ask('Bagaimana ketentuan dan sistem sewa booth Open Tenant di BRISE?')"
-                            class="min-h-10 px-3 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
+                            class="min-h-11 px-3.5 rounded-full bg-sand/75 hover:bg-burgundy hover:text-[#FAF7F1] border border-[#241A15]/12 text-ink text-xs font-medium transition-colors">
                         Ketentuan Open Tenant
                     </button>
                 </div>
@@ -454,7 +454,14 @@ function partnershipChat(config) {
                         event_type: eventType
                     })
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.messages.push({
+                        sender: 'agent',
+                        text: data.message || 'Pertanyaan terlalu singkat atau melewati batas permintaan. Coba ulangi beberapa saat lagi.'
+                    });
+                    return;
+                }
                 this.messages.push({
                     sender: 'agent',
                     text: data.reply_text || 'Silakan lengkapi formulir proposal kerja sama bisnis di panel kanan.'

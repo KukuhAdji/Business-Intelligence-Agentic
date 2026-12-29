@@ -53,13 +53,7 @@ class AppServiceProvider extends ServiceProvider
 
             if ($user) {
                 $notifQuery = AppNotification::query()
-                    ->where(function ($q) use ($user): void {
-                        $q->where('recipient_id', $user->id)
-                            ->orWhere(function ($q2) use ($user): void {
-                                $q2->whereNull('recipient_id')
-                                    ->where('role_target', $user->role);
-                            });
-                    })
+                    ->forUser($user)
                     ->latest();
 
                 $unreadNotificationCount = (clone $notifQuery)->whereNull('read_at')->count();

@@ -74,6 +74,7 @@
             <select id="f_status" name="status" class="w-full min-h-11 rounded-xl border border-[#241A15]/20 bg-white px-2.5 text-xs text-ink">
                 <option value="all" @selected($filters['status'] === 'all')>Semua</option>
                 <option value="success" @selected($filters['status'] === 'success')>Success</option>
+                <option value="partial" @selected($filters['status'] === 'partial')>Partial</option>
                 <option value="blocked" @selected($filters['status'] === 'blocked')>Blocked</option>
                 <option value="failed" @selected($filters['status'] === 'failed')>Failed</option>
             </select>
@@ -156,7 +157,7 @@
                             </td>
                             <td class="px-4 py-3 text-right">
                                 <button type="button"
-                                        @click='inspectLog = @json($logJsonPayload)'
+                                        @click="inspectLog = @js($logJsonPayload)"
                                         class="min-h-9 px-3 rounded-lg border border-[#241A15]/20 bg-[#FAF7F1] hover:bg-sand text-ink text-xs font-semibold">
                                     Inspeksi JSON
                                 </button>

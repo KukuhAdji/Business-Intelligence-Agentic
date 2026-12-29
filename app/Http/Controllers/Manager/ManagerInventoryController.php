@@ -229,8 +229,10 @@ class ManagerInventoryController extends Controller
             'shelf_life_days' => ['nullable', 'integer', 'min:1'],
             'category' => ['required', 'in:perishable,dry,packaging,non_perishable'],
             'preferred_supplier_id' => ['nullable', 'exists:suppliers,id'],
-            'fallback_supplier_id' => ['nullable', 'exists:suppliers,id'],
+            'fallback_supplier_id' => ['nullable', 'exists:suppliers,id', 'different:preferred_supplier_id'],
             'is_active' => ['sometimes', 'boolean'],
+        ], [
+            'fallback_supplier_id.different' => 'Pemasok cadangan tidak boleh sama dengan pemasok utama.',
         ]);
 
         Ingredient::create([
@@ -262,22 +264,38 @@ class ManagerInventoryController extends Controller
             'shelf_life_days' => ['nullable', 'integer', 'min:1'],
             'category' => ['required', 'in:perishable,dry,packaging,non_perishable'],
             'preferred_supplier_id' => ['nullable', 'exists:suppliers,id'],
-            'fallback_supplier_id' => ['nullable', 'exists:suppliers,id'],
+            'fallback_supplier_id' => ['nullable', 'exists:suppliers,id', 'different:preferred_supplier_id'],
             'is_active' => ['sometimes', 'boolean'],
+        ], [
+            'fallback_supplier_id.different' => 'Pemasok cadangan tidak boleh sama dengan pemasok utama.',
         ]);
 
-        $ingredient->update([
-            'sku' => strtoupper(trim($validated['sku'])),
-            'name' => trim($validated['name']),
-            'unit' => trim($validated['unit']),
-            'reorder_point' => $validated['reorder_point'],
-            'unit_cost_idr' => $validated['unit_cost_idr'],
-            'shelf_life_days' => $validated['shelf_life_days'] ?? null,
-            'category' => $validated['category'],
-            'preferred_supplier_id' => $validated['preferred_supplier_id'] ?? null,
-            'fallback_supplier_id' => $validated['fallback_supplier_id'] ?? null,
-            'is_active' => $request->boolean('is_active'),
-        ]);
+        $costChanged = (int) $ingredient->unit_cost_idr !== (int) $validated['unit_cost_idr'];
+
+        DB::transaction(function () use ($ingredient, $validated, $request, $costChanged): void {
+            $ingredient->update([
+                'sku' => strtoupper(trim($validated['sku'])),
+                'name' => trim($validated['name']),
+                'unit' => trim($validated['unit']),
+                'reorder_point' => $validated['reorder_point'],
+                'unit_cost_idr' => $validated['unit_cost_idr'],
+                'shelf_life_days' => $validated['shelf_life_days'] ?? null,
+                'category' => $validated['category'],
+                'preferred_supplier_id' => $validated['preferred_supplier_id'] ?? null,
+                'fallback_supplier_id' => $validated['fallback_supplier_id'] ?? null,
+                'is_active' => $request->boolean('is_active'),
+            ]);
+
+            if ($costChanged) {
+                $affectedMenus = MenuItem::query()
+                    ->whereHas('recipeBoms', fn ($q) => $q->where('ingredient_id', $ingredient->id))
+                    ->get();
+
+                foreach ($affectedMenus as $menu) {
+                    $this->recalculateCost($menu);
+                }
+            }
+        });
 
         return redirect()->route('manager.inventory.index', ['tab' => 'stocks'])
             ->with('success', "Bahan baku {$ingredient->name} berhasil diperbarui.");
@@ -285,9 +303,12 @@ class ManagerInventoryController extends Controller
 
     public function recordMovement(Request $request, Ingredient $ingredient): RedirectResponse
     {
+        $typeInput = (string) $request->input('movement_type', '');
+        $qtyRule = $typeInput === 'opname_adjustment' ? 'min:0' : 'gt:0';
+
         $validated = $request->validate([
             'movement_type' => ['required', 'in:po_receive,waste,opname_adjustment'],
-            'quantity' => ['required', 'numeric', 'gt:0'],
+            'quantity' => ['required', 'numeric', $qtyRule],
             'notes' => ['nullable', 'string', 'max:300'],
         ]);
 
@@ -297,24 +318,26 @@ class ManagerInventoryController extends Controller
         DB::transaction(function () use ($ingredient, $type, $qty, $validated, $request): void {
             /** @var Ingredient $locked */
             $locked = Ingredient::whereKey($ingredient->id)->lockForUpdate()->firstOrFail();
+            $oldStock = (float) $locked->current_stock;
 
-            $delta = match ($type) {
-                'po_receive' => $qty,
-                'waste' => -$qty,
-                'opname_adjustment' => $qty - (float) $locked->current_stock,
+            $targetStock = match ($type) {
+                'po_receive' => $oldStock + $qty,
+                'waste' => max(0.0, $oldStock - $qty),
+                'opname_adjustment' => max(0.0, $qty),
             };
 
-            $newStock = max(0.0, round((float) $locked->current_stock + $delta, 3));
+            $newStock = round($targetStock, 3);
+            $actualDelta = round($newStock - $oldStock, 3);
             $locked->update(['current_stock' => $newStock]);
 
             StockMovement::create([
                 'ingredient_id' => $locked->id,
                 'movement_type' => $type,
-                'quantity_delta' => round($delta, 3),
+                'quantity_delta' => $actualDelta,
                 'stock_after' => $newStock,
                 'reference_type' => 'manual_inventory',
                 'reference_id' => null,
-                'notes' => $validated['notes'] ?? "Pencatatan stok ({$type})",
+                'notes' => $validated['notes'] ?: "Pencatatan stok ({$type})",
                 'occurred_at' => now(),
                 'created_by' => $request->user()?->id,
             ]);

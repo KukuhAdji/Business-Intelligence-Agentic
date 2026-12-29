@@ -253,16 +253,18 @@ class OwnerDashboardController extends Controller
             ->whereIn('status', [StockAlert::STATUS_NOTIFIED_OWNER, StockAlert::STATUS_PO_DISPATCHED])
             ->count();
 
-        $activeSupplierOrdersCount = SupplierOrder::query()
-            ->whereIn('status', [SupplierOrder::STATUS_DRAFT, SupplierOrder::STATUS_SENT_BY_AI, SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER])
-            ->count();
+        $activeSupplierOrdersCount = (int) ($poCounts[SupplierOrder::STATUS_DRAFT] ?? 0)
+            + (int) ($poCounts[SupplierOrder::STATUS_SENT_BY_AI] ?? 0)
+            + (int) ($poCounts[SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER] ?? 0);
 
-        $confirmedSupplierOrdersCount = SupplierOrder::query()
-            ->where('status', SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER)
+        $confirmedSupplierOrdersCount = (int) ($poCounts[SupplierOrder::STATUS_CONFIRMED_BY_SUPPLIER] ?? 0);
+
+        $pendingPartnershipsCount = PartnershipInquiry::query()
+            ->whereIn('status', PartnershipInquiry::PENDING_OWNER_STATUSES)
             ->count();
 
         $pendingPartnerships = PartnershipInquiry::query()
-            ->whereIn('status', ['new', 'clarification_pending', 'pending_decision'])
+            ->whereIn('status', PartnershipInquiry::PENDING_OWNER_STATUSES)
             ->orderByDesc('fit_score')
             ->limit(5)
             ->get();
@@ -282,7 +284,7 @@ class OwnerDashboardController extends Controller
         $narrativeSummary = $this->buildExecutiveNarrative(
             revenueDeltaPct: $revenueDeltaPct,
             criticalAlertsCount: $criticalAlertsCount,
-            pendingPartnershipCount: $pendingPartnerships->count(),
+            pendingPartnershipCount: $pendingPartnershipsCount,
             hasForecast: $latestRun !== null,
         );
 
@@ -299,6 +301,7 @@ class OwnerDashboardController extends Controller
             'stockAlerts' => $stockAlerts,
             'supplierAccMessages' => $supplierAccMessages,
             'pendingPartnerships' => $pendingPartnerships,
+            'pendingPartnershipsCount' => $pendingPartnershipsCount,
             'todayConfirmedBookings' => $todayConfirmedBookings,
             'chartPayload' => $chartPayload,
             'weeklyComboChart' => $weeklyComboChart,

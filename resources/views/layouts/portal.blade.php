@@ -1,12 +1,15 @@
 @php
     $nowWib = now()->timezone(config('app.timezone', 'Asia/Jakarta'));
-    $dayOfWeek = (int) $nowWib->dayOfWeekIso; // 5=Fri, 6=Sat
     $hour = (int) $nowWib->format('G');
-    $isWeekendNight = in_array($dayOfWeek, [5, 6], true);
-    $openHour = $isWeekendNight ? 9 : 8;
-    $closeHour = $isWeekendNight ? 2 : 1;
+    // Post-midnight hours (00:00-02:59) belong to the previous evening's operating shift.
+    $effectiveDay = $hour < 3
+        ? (int) $nowWib->copy()->subDay()->dayOfWeekIso
+        : (int) $nowWib->dayOfWeekIso;
+    $isWeekendShift = in_array($effectiveDay, [5, 6], true); // Fri/Sat nights stay open until 02:00
+    $openHour = in_array((int) $nowWib->dayOfWeekIso, [5, 6], true) ? 9 : 8;
+    $closeHour = $isWeekendShift ? 2 : 1;
     $isOpenNow = ($hour >= $openHour) || ($hour < $closeHour);
-    $closeLabel = $isWeekendNight ? '02.00' : '01.00';
+    $closeLabel = $isWeekendShift ? '02.00' : '01.00';
 @endphp
 <!DOCTYPE html>
 <html lang="id" class="h-full scroll-smooth bg-parchment">
@@ -189,7 +192,7 @@
                 </a>
                 <p class="font-serif italic text-lg text-khaki">Breathe, Relax, Enjoy.</p>
                 <p class="text-xs text-[#F6F1E7]/75 leading-relaxed max-w-xs">
-                    Ruang kopi spesialti, artisan pastry, dan area kolaborasi hangat di jantung Jember — dirancang untuk jeda, fokus, dan cerita baru.
+                    Ruang kopi spesialti, artisan pastry, dan area kolaborasi hangat di jantung Jember, dirancang untuk jeda, fokus, dan cerita baru.
                 </p>
             </div>
 

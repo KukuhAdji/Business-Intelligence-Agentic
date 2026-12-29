@@ -435,7 +435,7 @@
                         <div class="space-y-1.5">
                             <p class="font-serif text-xl font-semibold text-ink">Apa yang ingin Anda analisis atau eksekusi?</p>
                             <p class="text-xs text-muted-mono leading-relaxed">
-                                Mulai percakapan baru — judul riwayat akan dibuat otomatis oleh AI. Agen akan membaca database nyata, menanyakan klarifikasi bila ragu, dan merekomendasikan aksi 1 klik.
+                                Mulai percakapan baru; judul riwayat akan dibuat otomatis oleh AI. Agen akan membaca database nyata, menanyakan klarifikasi bila ragu, dan merekomendasikan aksi 1 klik.
                             </p>
                         </div>
                     </div>
@@ -586,7 +586,7 @@
                                                            :disabled="loading || submitted"
                                                            @focus="selectedKey = 'custom'"
                                                            @keydown.enter.prevent="if (customText.trim()) { submitted = true; runQuick(customText.trim()); }"
-                                                           placeholder="Lainnya — ketik jawaban atau instruksi Anda sendiri..."
+                                                           placeholder="Lainnya: ketik jawaban atau instruksi Anda sendiri..."
                                                            class="w-full bg-transparent text-xs text-ink placeholder:text-muted-mono/75 focus:outline-none">
                                                 </div>
                                             </div>
@@ -633,10 +633,10 @@
                                                             <td class="py-1.5 pr-3 text-right font-mono tabular-nums" x-text="ord.total_idr ? 'Rp ' + Number(ord.total_idr).toLocaleString('id-ID') : '-'"></td>
                                                             <td class="py-1.5 text-right space-x-2">
                                                                 <template x-if="ord.pdf_storage_path">
-                                                                    <a :href="'/storage/' + ord.pdf_storage_path" target="_blank" class="font-semibold text-burgundy hover:underline">PDF</a>
+                                                                    <a :href="'/storage/' + ord.pdf_storage_path" target="_blank" rel="noopener noreferrer" class="font-semibold text-burgundy hover:underline">PDF</a>
                                                                 </template>
                                                                 <template x-if="ord.confirm_url">
-                                                                    <a :href="ord.confirm_url" target="_blank" class="font-semibold text-[#065F46] hover:underline">Link Mitra</a>
+                                                                    <a :href="ord.confirm_url" target="_blank" rel="noopener noreferrer" class="font-semibold text-[#065F46] hover:underline">Link Mitra</a>
                                                                 </template>
                                                             </td>
                                                         </tr>
@@ -1007,9 +1007,12 @@ function ownerCommandConsole(config) {
                     body: JSON.stringify({ title: newTitle })
                 });
                 if (res.ok) {
-                    const data = await res.json();
+                    const data = await res.json().catch(() => ({}));
                     thread.title = data.title || newTitle;
                     this.cancelRename();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    this.errorMsg = err.message || 'Gagal mengubah judul riwayat chat.';
                 }
             } catch (_) {
                 this.errorMsg = 'Gagal mengubah judul riwayat chat.';
@@ -1041,6 +1044,9 @@ function ownerCommandConsole(config) {
                     if (this.activeThreadId === thread.id) {
                         this.activeThreadId = this.threads.length > 0 ? this.threads[0].id : null;
                     }
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    this.errorMsg = err.message || 'Gagal menghapus riwayat chat.';
                 }
             } catch (_) {
                 this.errorMsg = 'Gagal menghapus riwayat chat.';
@@ -1185,19 +1191,22 @@ function ownerCommandConsole(config) {
         },
         sanitizeHtml(dirtyHtml) {
             const doc = new DOMParser().parseFromString(String(dirtyHtml || ''), 'text/html');
-            const blockedTags = ['script', 'iframe', 'object', 'embed', 'style', 'link', 'meta', 'base', 'form'];
+            const blockedTags = ['script', 'iframe', 'object', 'embed', 'style', 'link', 'meta', 'base', 'form', 'svg', 'math', 'template', 'textarea', 'noscript'];
             blockedTags.forEach((tag) => {
                 doc.body.querySelectorAll(tag).forEach((el) => el.remove());
             });
             doc.body.querySelectorAll('*').forEach((el) => {
                 for (const attr of Array.from(el.attributes)) {
                     const name = attr.name.toLowerCase();
-                    const val = (attr.value || '').trim().toLowerCase();
-                    if (name.startsWith('on') || name === 'srcdoc') {
+                    const val = (attr.value || '').replace(/[\s\u0000-\u001F]+/g, '').toLowerCase();
+                    if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
                         el.removeAttribute(attr.name);
-                    } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && (val.startsWith('javascript:') || val.startsWith('data:text/html'))) {
+                    } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:'))) {
                         el.removeAttribute(attr.name);
                     }
+                }
+                if (el.tagName === 'A' && el.hasAttribute('href')) {
+                    el.setAttribute('rel', 'noopener noreferrer');
                 }
             });
             return doc.body.innerHTML;
@@ -1213,7 +1222,8 @@ function ownerCommandConsole(config) {
                         rendered = window.katex.renderToString(expr.trim(), {
                             displayMode,
                             throwOnError: false,
-                            strict: false
+                            strict: false,
+                            trust: false
                         });
                     } catch (_) {}
                 }
@@ -1262,7 +1272,7 @@ function ownerCommandConsole(config) {
                         thread_id: this.activeThreadId
                     })
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
                     this.errorMsg = data.message || 'Perintah tidak dapat diproses.';
                     this.commandInput = cmd;

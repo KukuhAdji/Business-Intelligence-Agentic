@@ -179,14 +179,28 @@ export function initBriseAmbientSilk() {
     );
     window.addEventListener('resize', resize, { passive: true });
 
+    let rafId = null;
     const loop = (now) => {
+        if (document.hidden) {
+            rafId = null;
+            return;
+        }
         currMx += (targetMx - currMx) * 0.065;
         currMy += (targetMy - currMy) * 0.065;
         currScroll += (targetScroll - currScroll) * 0.12;
         drawFrame(now);
-        requestAnimationFrame(loop);
+        rafId = requestAnimationFrame(loop);
     };
-    requestAnimationFrame(loop);
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && rafId === null) {
+            rafId = requestAnimationFrame(loop);
+        }
+    });
+
+    if (!document.hidden) {
+        rafId = requestAnimationFrame(loop);
+    }
 }
 
 /**

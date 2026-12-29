@@ -35,6 +35,11 @@ class Supplier extends Model
         return $this->hasMany(Ingredient::class, 'preferred_supplier_id');
     }
 
+    public function fallbackIngredients(): HasMany
+    {
+        return $this->hasMany(Ingredient::class, 'fallback_supplier_id');
+    }
+
     public function supplierOrders(): HasMany
     {
         return $this->hasMany(SupplierOrder::class);

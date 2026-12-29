@@ -25,14 +25,24 @@ class ManagerSpaceController extends Controller
 
         $this->bookingService->purgeExpiredUnconfirmedBookings();
 
-        $date = (string) $request->query('date', '');
+        $rawDate = trim((string) $request->query('date', ''));
+        $date = '';
+        $targetDate = null;
+        if ($rawDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate) === 1) {
+            try {
+                $targetDate = Carbon::createFromFormat('Y-m-d', $rawDate, config('app.timezone'));
+                $date = $targetDate->toDateString();
+            } catch (\Throwable) {
+                $targetDate = null;
+            }
+        }
+
         $status = (string) $request->query('status', 'all');
         $area = (string) $request->query('area', 'all');
 
         $query = Reservation::query()->with('table')->orderBy('start_time');
 
-        if ($date !== '') {
-            $targetDate = Carbon::parse($date, config('app.timezone'));
+        if ($targetDate !== null) {
             $query->whereBetween('start_time', [$targetDate->copy()->startOfDay(), $targetDate->copy()->endOfDay()]);
         }
 
@@ -46,8 +56,8 @@ class ManagerSpaceController extends Controller
 
         $reservations = $query->get();
 
-        $occupancyDateStr = $date !== '' ? $date : now()->toDateString();
-        $occupancyDay = Carbon::parse($occupancyDateStr, config('app.timezone'));
+        $occupancyDay = $targetDate?->copy() ?? now(config('app.timezone'));
+        $occupancyDateStr = $occupancyDay->toDateString();
 
         $tables = CafeTable::query()->orderBy('code')->get();
         $dayBookings = Reservation::query()
@@ -78,12 +88,17 @@ class ManagerSpaceController extends Controller
             $occupancyMatrix[$table->id] = $slots;
         }
 
+        $statusCounts = Reservation::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
         $counts = [
-            'all' => Reservation::count(),
-            'awaiting_confirmation' => Reservation::where('status', Reservation::STATUS_AWAITING_CONFIRMATION)->count(),
-            'confirmed' => Reservation::where('status', Reservation::STATUS_CONFIRMED)->count(),
-            'completed' => Reservation::where('status', Reservation::STATUS_COMPLETED)->count(),
-            'cancelled' => Reservation::where('status', Reservation::STATUS_CANCELLED)->count(),
+            'all' => (int) $statusCounts->sum(),
+            'awaiting_confirmation' => (int) ($statusCounts[Reservation::STATUS_AWAITING_CONFIRMATION] ?? 0),
+            'confirmed' => (int) ($statusCounts[Reservation::STATUS_CONFIRMED] ?? 0),
+            'completed' => (int) ($statusCounts[Reservation::STATUS_COMPLETED] ?? 0),
+            'cancelled' => (int) ($statusCounts[Reservation::STATUS_CANCELLED] ?? 0),
         ];
 
         return view('manager.spaces', [

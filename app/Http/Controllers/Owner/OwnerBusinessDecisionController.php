@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Owner;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Partnership\DecidePartnershipRequest;
+use App\Models\AgentAuditLog;
 use App\Models\BusinessRule;
 use App\Models\CafeTable;
 use App\Models\ForecastResult;
@@ -69,10 +70,17 @@ class OwnerBusinessDecisionController extends Controller
             ->unique()
             ->values();
 
-        $reservationsByDate = Reservation::query()
-            ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
-            ->get()
-            ->groupBy(fn (Reservation $r): string => $r->start_time->toDateString());
+        $reservationsByDate = collect();
+        if ($requestedDates->isNotEmpty()) {
+            $minDate = Carbon::parse($requestedDates->min(), config('app.timezone'))->startOfDay();
+            $maxDate = Carbon::parse($requestedDates->max(), config('app.timezone'))->endOfDay();
+
+            $reservationsByDate = Reservation::query()
+                ->whereIn('status', Reservation::ACTIVE_LOCK_STATUSES)
+                ->whereBetween('start_time', [$minDate, $maxDate])
+                ->get(['id', 'start_time'])
+                ->groupBy(fn (Reservation $r): string => $r->start_time->toDateString());
+        }
 
         $crowdProjections = [];
         foreach ($requestedDates as $dateStr) {
@@ -107,13 +115,22 @@ class OwnerBusinessDecisionController extends Controller
             ->orderBy('id')
             ->get();
 
+        $statusCounts = PartnershipInquiry::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $pendingCount = collect(PartnershipInquiry::PENDING_OWNER_STATUSES)
+            ->sum(fn (string $st): int => (int) ($statusCounts[$st] ?? 0));
+
         $counts = [
-            'all' => PartnershipInquiry::count(),
-            'pending' => PartnershipInquiry::whereIn('status', PartnershipInquiry::PENDING_OWNER_STATUSES)->count(),
-            'awaiting_partner' => PartnershipInquiry::where('status', PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION)->count(),
-            'confirmed' => PartnershipInquiry::whereIn('status', [PartnershipInquiry::STATUS_CONFIRMED, PartnershipInquiry::STATUS_APPROVED])->count(),
-            'expired' => PartnershipInquiry::where('status', PartnershipInquiry::STATUS_EXPIRED)->count(),
-            'rejected' => PartnershipInquiry::where('status', PartnershipInquiry::STATUS_REJECTED)->count(),
+            'all' => (int) $statusCounts->sum(),
+            'pending' => $pendingCount,
+            'awaiting_partner' => (int) ($statusCounts[PartnershipInquiry::STATUS_APPROVED_AWAITING_CONFIRMATION] ?? 0),
+            'confirmed' => (int) ($statusCounts[PartnershipInquiry::STATUS_CONFIRMED] ?? 0)
+                + (int) ($statusCounts[PartnershipInquiry::STATUS_APPROVED] ?? 0),
+            'expired' => (int) ($statusCounts[PartnershipInquiry::STATUS_EXPIRED] ?? 0),
+            'rejected' => (int) ($statusCounts[PartnershipInquiry::STATUS_REJECTED] ?? 0),
         ];
 
         return view('owner.business-decisions', [
@@ -177,9 +194,16 @@ class OwnerBusinessDecisionController extends Controller
     {
         Gate::authorize('update', $businessRule);
 
+        $valueRules = ['required', 'numeric', 'min:0'];
+        if (str_contains($businessRule->key, 'pct')) {
+            $valueRules[] = 'max:95';
+        }
+
         $validated = $request->validate([
-            'rule_value' => ['required', 'numeric', 'min:0'],
+            'rule_value' => $valueRules,
             'description' => ['nullable', 'string', 'max:500'],
+        ], [
+            'rule_value.max' => 'Batas persentase margin tidak boleh melebihi 95%.',
         ]);
 
         $currentValue = is_array($businessRule->value) ? $businessRule->value : [];
@@ -200,6 +224,18 @@ class OwnerBusinessDecisionController extends Controller
             'value' => [$valueKey => $castedValue],
             'description' => $validated['description'] ?? $businessRule->description,
             'updated_by' => $request->user()?->id,
+        ]);
+
+        AgentAuditLog::create([
+            'tool_name' => 'owner_update_business_rule',
+            'actor_type' => 'user',
+            'actor_id' => $request->user()?->id,
+            'tier' => 3,
+            'input_summary' => ['rule_key' => $businessRule->key, 'old_value' => $currentValue],
+            'output_summary' => ['new_value' => [$valueKey => $castedValue]],
+            'status' => 'success',
+            'execution_ms' => 1,
+            'created_at' => now(),
         ]);
 
         return redirect()

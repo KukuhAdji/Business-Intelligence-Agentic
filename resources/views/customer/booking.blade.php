@@ -3,13 +3,23 @@
 @section('title', 'Booking Tempat & Ruangan')
 
 @section('content')
+@php
+    $initialArea = (string) request()->query('area', '');
+    if (! in_array($initialArea, ['indoor', 'outdoor', 'meeting_corner'], true)) {
+        $initialArea = '';
+    }
+    $initialVip = filter_var(request()->query('vip', false), FILTER_VALIDATE_BOOL);
+@endphp
 <div class="max-w-7xl mx-auto px-5 sm:px-8 py-10 sm:py-12 space-y-6"
      x-data="bookingConcierge({
          chatUrl: '{{ route('customer.booking.chat') }}',
          csrfToken: '{{ csrf_token() }}',
          defaultDate: '{{ now()->addDay()->toDateString() }}',
+         initialArea: @js($initialArea),
+         initialVip: @js($initialVip),
          preselectedMenus: @js($preselectedMenus)
-     })">
+     })"
+     x-init="init()">
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div class="space-y-1.5">
             <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-burgundy">Customer Concierge Agent</p>
@@ -321,13 +331,22 @@ function bookingConcierge(config) {
             time: '19:00',
             party_size: 4,
             duration_hours: 2,
-            preferred_area: '',
+            preferred_area: config.initialArea || '',
             table_id: null,
-            is_vip: false,
+            is_vip: Boolean(config.initialVip),
             customer_name: '',
             customer_email: '',
             contact: '',
             notes: ''
+        },
+        init() {
+            const clearSelectedTable = () => { this.form.table_id = null; };
+            this.$watch('form.date', clearSelectedTable);
+            this.$watch('form.time', clearSelectedTable);
+            this.$watch('form.party_size', clearSelectedTable);
+            this.$watch('form.duration_hours', clearSelectedTable);
+            this.$watch('form.preferred_area', clearSelectedTable);
+            this.$watch('form.is_vip', clearSelectedTable);
         },
         get activeAreaInfo() {
             return areaMap[this.form.preferred_area] || areaMap[''];
@@ -401,7 +420,7 @@ function bookingConcierge(config) {
                     },
                     body: JSON.stringify(payload)
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
                     this.messages.push({ sender: 'agent', text: data.message || 'Periksa kembali parameter pemesanan Anda.', availability: [], alternatives: [] });
                     return;

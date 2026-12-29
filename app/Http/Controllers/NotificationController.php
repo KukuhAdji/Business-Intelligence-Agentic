@@ -14,13 +14,7 @@ class NotificationController extends Controller
         $user = $request->user();
 
         $query = AppNotification::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('recipient_id', $user->id)
-                    ->orWhere(function ($q2) use ($user): void {
-                        $q2->whereNull('recipient_id')
-                            ->where('role_target', $user->role);
-                    });
-            })
+            ->forUser($user)
             ->latest();
 
         $unreadCount = (clone $query)->whereNull('read_at')->count();
@@ -29,7 +23,7 @@ class NotificationController extends Controller
             'type' => $n->type,
             'title' => $n->title,
             'body' => $n->body,
-            'action_url' => $n->action_url,
+            'action_url' => $this->resolveSafeActionUrl($n->action_url),
             'is_read' => $n->read_at !== null,
             'created_at_human' => $n->created_at?->diffForHumans(),
         ]);
@@ -57,9 +51,9 @@ class NotificationController extends Controller
             return response()->json(['ok' => true]);
         }
 
-        return $notification->action_url
-            ? redirect($notification->action_url)
-            : back();
+        $safeUrl = $this->resolveSafeActionUrl($notification->action_url);
+
+        return $safeUrl !== null ? redirect($safeUrl) : back();
     }
 
     public function markAllRead(Request $request): RedirectResponse|JsonResponse
@@ -67,14 +61,8 @@ class NotificationController extends Controller
         $user = $request->user();
 
         AppNotification::query()
+            ->forUser($user)
             ->whereNull('read_at')
-            ->where(function ($q) use ($user): void {
-                $q->where('recipient_id', $user->id)
-                    ->orWhere(function ($q2) use ($user): void {
-                        $q2->whereNull('recipient_id')
-                            ->where('role_target', $user->role);
-                    });
-            })
             ->update(['read_at' => now()]);
 
         if ($request->expectsJson()) {
@@ -82,5 +70,32 @@ class NotificationController extends Controller
         }
 
         return back()->with('success', 'Seluruh notifikasi ditandai sudah dibaca.');
+    }
+
+    private function resolveSafeActionUrl(?string $rawUrl): ?string
+    {
+        $url = trim((string) $rawUrl);
+        if ($url === '') {
+            return null;
+        }
+
+        if (str_starts_with($url, '/') && ! str_starts_with($url, '//')) {
+            return $url;
+        }
+
+        $parsed = parse_url($url);
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+
+        if (in_array($scheme, ['http', 'https'], true) && $appHost && $host === strtolower((string) $appHost)) {
+            $path = (string) ($parsed['path'] ?? '/');
+            $query = isset($parsed['query']) ? '?'.$parsed['query'] : '';
+            $fragment = isset($parsed['fragment']) ? '#'.$parsed['fragment'] : '';
+
+            return $path.$query.$fragment;
+        }
+
+        return null;
     }
 }

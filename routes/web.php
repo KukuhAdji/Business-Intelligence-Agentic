@@ -22,22 +22,34 @@ use Illuminate\Support\Facades\Route;
 // Publik (Tanpa Login): Katalog, AI Barista, Booking Ruangan, & Pengajuan Kerja Sama
 Route::get('/', [CustomerPortalController::class, 'home'])->name('home');
 Route::get('/menu-ai', [CustomerPortalController::class, 'showMenuAi'])->name('customer.menu-ai');
-Route::post('/menu-ai/recommend', [CustomerPortalController::class, 'recommendMenuAi'])->name('customer.menu-ai.recommend');
+Route::post('/menu-ai/recommend', [CustomerPortalController::class, 'recommendMenuAi'])
+    ->middleware('throttle:30,1')
+    ->name('customer.menu-ai.recommend');
 Route::get('/booking', [CustomerPortalController::class, 'showBooking'])->name('customer.booking');
-Route::post('/booking/chat', [CustomerPortalController::class, 'chatBooking'])->name('customer.booking.chat');
+Route::post('/booking/chat', [CustomerPortalController::class, 'chatBooking'])
+    ->middleware('throttle:30,1')
+    ->name('customer.booking.chat');
 Route::get('/booking/konfirmasi/{token}', [PublicConfirmationController::class, 'confirmBooking'])->name('booking.confirm');
 Route::get('/kerjasama', [CustomerPortalController::class, 'showPartnership'])->name('customer.partnership');
-Route::post('/kerjasama/chat', [CustomerPortalController::class, 'chatPartnership'])->name('customer.partnership.chat');
-Route::post('/kerjasama', [CustomerPortalController::class, 'storePartnership'])->name('customer.partnership.store');
+Route::post('/kerjasama/chat', [CustomerPortalController::class, 'chatPartnership'])
+    ->middleware('throttle:30,1')
+    ->name('customer.partnership.chat');
+Route::post('/kerjasama', [CustomerPortalController::class, 'storePartnership'])
+    ->middleware('throttle:15,1')
+    ->name('customer.partnership.store');
 Route::get('/kerjasama/konfirmasi/{token}', [PublicConfirmationController::class, 'confirmPartnership'])->name('partnership.confirm');
 
 // Konfirmasi 1-Klik Mitra Stok Barang (Signed Token)
 Route::get('/mitra/konfirmasi/{token}', [SupplierConfirmationController::class, 'show'])->name('supplier.confirm.show');
-Route::post('/mitra/konfirmasi/{token}', [SupplierConfirmationController::class, 'respond'])->name('supplier.confirm.respond');
+Route::post('/mitra/konfirmasi/{token}', [SupplierConfirmationController::class, 'respond'])
+    ->middleware('throttle:20,1')
+    ->name('supplier.confirm.respond');
 
 // Autentikasi Khusus Internal Staff (Manager & Pemilik)
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login', [AuthController::class, 'authenticate'])->name('login.attempt');
+Route::post('/login', [AuthController::class, 'authenticate'])
+    ->middleware('throttle:15,1')
+    ->name('login.attempt');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
 // Notifikasi Internal Terautentikasi (Manager & Pemilik)

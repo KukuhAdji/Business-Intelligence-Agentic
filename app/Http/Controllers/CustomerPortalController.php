@@ -300,13 +300,53 @@ class CustomerPortalController extends Controller
             ]);
         }
 
-        $startTime = Carbon::parse("{$date} {$time}", config('app.timezone'));
+        try {
+            $startTime = Carbon::parse("{$date} {$time}", config('app.timezone'));
+        } catch (Throwable) {
+            return response()->json([
+                'ai_connected' => $aiConnected,
+                'reply_text' => 'Format tanggal atau jam kunjungan tidak valid. Gunakan format YYYY-MM-DD dan HH:MM (08:00-21:00 WIB).',
+                'parsed_slots' => [
+                    'party_size' => $partySize,
+                    'date' => null,
+                    'time' => null,
+                    'is_vip' => $isVip,
+                    'preferred_area' => $preferredArea,
+                ],
+                'availability' => [],
+                'alternatives' => [],
+                'booking' => null,
+            ]);
+        }
+
         $endTime = $startTime->copy()->addHours($durationHours);
 
         if ($startTime->isPast()) {
             return response()->json([
                 'ai_connected' => $aiConnected,
                 'reply_text' => 'Waktu yang dipilih sudah berlalu. Pilih tanggal dan jam mendatang (08:00-21:00 WIB).',
+                'parsed_slots' => [
+                    'party_size' => $partySize,
+                    'date' => $date,
+                    'time' => $time,
+                    'is_vip' => $isVip,
+                    'preferred_area' => $preferredArea,
+                ],
+                'availability' => [],
+                'alternatives' => [],
+                'booking' => null,
+            ]);
+        }
+
+        $outsideOperatingHours = $startTime->hour < 8
+            || ! $endTime->isSameDay($startTime)
+            || $endTime->hour > 22
+            || ($endTime->hour === 22 && $endTime->minute > 0);
+
+        if ($outsideOperatingHours) {
+            return response()->json([
+                'ai_connected' => $aiConnected,
+                'reply_text' => 'Jam pemesanan ruang BRISE tersedia pukul 08:00-22:00 WIB (jadwal selesai maksimal 22:00 WIB). Silakan sesuaikan jam datang atau durasi kunjungan.',
                 'parsed_slots' => [
                     'party_size' => $partySize,
                     'date' => $date,

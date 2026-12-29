@@ -213,7 +213,16 @@
                                 @endforeach
                             </div>
 
-                            <a href="{{ route('customer.booking') }}"
+                            @php
+                                $bookingQuery = match ($area['key']) {
+                                    'indoor' => ['area' => 'indoor'],
+                                    'outdoor' => ['area' => 'outdoor'],
+                                    'meeting' => ['area' => 'meeting_corner'],
+                                    'vip' => ['area' => 'meeting_corner', 'vip' => 1],
+                                    default => [],
+                                };
+                            @endphp
+                            <a href="{{ route('customer.booking', $bookingQuery) }}"
                                @click.stop
                                class="inline-flex items-center gap-1.5 min-h-11 px-5 rounded-full bg-[#F6F1E7] hover:bg-khaki text-[#241A15] text-xs font-bold transition-colors shrink-0">
                                 <span>Booking Zona Ini</span>
@@ -254,7 +263,16 @@
                                 @endforeach
                             </div>
                         </div>
-                        <a href="{{ route('customer.booking') }}"
+                        @php
+                            $mobileBookingQuery = match ($area['key']) {
+                                'indoor' => ['area' => 'indoor'],
+                                'outdoor' => ['area' => 'outdoor'],
+                                'meeting' => ['area' => 'meeting_corner'],
+                                'vip' => ['area' => 'meeting_corner', 'vip' => 1],
+                                default => [],
+                            };
+                        @endphp
+                        <a href="{{ route('customer.booking', $mobileBookingQuery) }}"
                            class="inline-flex items-center justify-center gap-1.5 min-h-11 px-4 rounded-xl bg-[#241A15] text-[#FAF7F1] hover:bg-burgundy text-xs font-semibold transition-colors">
                             <span>Booking Zona Ini</span>
                             <span aria-hidden="true">&rarr;</span>
@@ -447,9 +465,22 @@
                        class="w-full min-h-11 rounded-full border border-[#241A15]/18 bg-ivory px-4 text-sm text-ink placeholder:text-muted-mono/70">
             </div>
 
+            @php
+                $allCatalogNames = collect($catalog)
+                    ->flatMap(fn (array $g) => collect($g['items'])->map(fn (array $e): string => mb_strtolower($e['name'])))
+                    ->values()
+                    ->all();
+            @endphp
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                 @foreach ($catalog as $group)
-                    <div class="bg-ivory/95 rounded-2xl p-5 border border-[#241A15]/10 space-y-3">
+                    @php
+                        $groupNames = collect($group['items'])
+                            ->map(fn (array $e): string => mb_strtolower($e['name']))
+                            ->values()
+                            ->all();
+                    @endphp
+                    <div x-show="!priceQuery.trim() || @js($groupNames).some(n => n.includes(priceQuery.trim().toLowerCase()))"
+                         class="bg-ivory/95 rounded-2xl p-5 border border-[#241A15]/10 space-y-3">
                         <h3 class="font-serif text-lg font-semibold text-ink border-b border-[#241A15]/10 pb-2">
                             {{ $group['category'] }}
                         </h3>
@@ -465,6 +496,11 @@
                     </div>
                 @endforeach
             </div>
+            <p x-show="priceQuery.trim() && !@js($allCatalogNames).some(n => n.includes(priceQuery.trim().toLowerCase()))"
+               x-cloak
+               class="text-center text-xs text-muted-mono py-4">
+                Menu dengan kata kunci "<span class="font-semibold text-ink" x-text="priceQuery.trim()"></span>" tidak ditemukan pada daftar harga.
+            </p>
         </div>
     </div>
 
@@ -489,7 +525,9 @@
                 </svg>
             </button>
             <div class="aspect-[4/3] bg-sand/50 overflow-hidden">
-                <img :src="lightbox?.url" :alt="lightbox?.name" class="w-full h-full object-cover">
+                <template x-if="lightbox && lightbox.url">
+                    <img :src="lightbox.url" :alt="lightbox.name" class="w-full h-full object-cover">
+                </template>
             </div>
             <div class="p-6 space-y-4">
                 <div class="flex items-start justify-between gap-4">

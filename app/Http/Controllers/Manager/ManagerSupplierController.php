@@ -106,8 +106,13 @@ class ManagerSupplierController extends Controller
 
     public function destroy(Supplier $supplier): RedirectResponse
     {
-        if ($supplier->ingredients()->exists() || $supplier->supplierOrders()->exists()) {
-            return back()->with('error', 'Mitra pemasok tidak dapat dihapus karena masih terhubung dengan bahan baku atau riwayat PO.');
+        if (
+            $supplier->ingredients()->exists()
+            || $supplier->fallbackIngredients()->exists()
+            || $supplier->supplierOrders()->exists()
+            || $supplier->communications()->exists()
+        ) {
+            return back()->with('error', 'Mitra pemasok tidak dapat dihapus karena masih terhubung dengan bahan baku (utama/cadangan), riwayat PO, atau log komunikasi.');
         }
 
         $supplier->delete();

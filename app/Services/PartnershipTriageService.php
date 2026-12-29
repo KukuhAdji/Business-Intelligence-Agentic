@@ -315,6 +315,11 @@ class PartnershipTriageService
         if ($decision === 'reject') {
             $updated = DB::transaction(function () use ($inquiry, $actor, $rejectionReason, $startedAt): PartnershipInquiry {
                 $locked = PartnershipInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
+                if (! in_array($locked->status, PartnershipInquiry::PENDING_OWNER_STATUSES, true)) {
+                    throw ValidationException::withMessages([
+                        'decision' => "Pengajuan {$locked->inquiry_code} sudah diproses sebelumnya (status: {$locked->status}).",
+                    ]);
+                }
                 $reason = $this->sanitizeText((string) $rejectionReason, 1000);
                 if ($reason === '') {
                     throw ValidationException::withMessages([
@@ -378,6 +383,11 @@ class PartnershipTriageService
             $startedAt,
         ): array {
             $locked = PartnershipInquiry::query()->lockForUpdate()->findOrFail($inquiry->id);
+            if (! in_array($locked->status, PartnershipInquiry::PENDING_OWNER_STATUSES, true)) {
+                throw ValidationException::withMessages([
+                    'decision' => "Pengajuan {$locked->inquiry_code} sudah diproses sebelumnya (status: {$locked->status}).",
+                ]);
+            }
             $heldReservation = null;
             $lockedBookingCode = null;
 
@@ -398,7 +408,7 @@ class PartnershipTriageService
                     ]);
                 }
 
-                $lockedBookingCode = 'RSV-'.strtoupper(Str::random(6));
+                $lockedBookingCode = $this->generateUniqueBookingCode();
                 $heldReservation = Reservation::create([
                     'booking_code' => $lockedBookingCode,
                     'user_id' => null,
@@ -606,6 +616,15 @@ class PartnershipTriageService
         do {
             $code = 'PRT-'.now()->format('Ym').'-'.strtoupper(Str::random(4));
         } while (PartnershipInquiry::where('inquiry_code', $code)->exists());
+
+        return $code;
+    }
+
+    private function generateUniqueBookingCode(): string
+    {
+        do {
+            $code = 'RSV-'.strtoupper(Str::random(6));
+        } while (Reservation::where('booking_code', $code)->exists());
 
         return $code;
     }

@@ -170,45 +170,56 @@
      x-init="init()">
 
     {{-- Main Multi-Thread Chat Workspace --}}
-    <div class="mgr-console-card rounded-2xl border border-[#241A15]/12 bg-ivory shadow-sm">
+    <div class="mgr-console-card relative rounded-2xl border border-[#241A15]/12 bg-ivory shadow-sm">
         {{-- Thread History Pane --}}
-        <aside class="hidden md:flex mgr-history-pane">
-            <div class="p-3 border-b border-[#241A15]/10">
+        <aside x-show="historyOpen"
+               x-transition:enter="transition ease-out duration-200"
+               x-transition:enter-start="opacity-0 -translate-x-2"
+               x-transition:enter-end="opacity-100 translate-x-0"
+               class="mgr-history-pane max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-xl">
+            <div class="p-3 border-b border-[#241A15]/10 flex items-center gap-2">
                 <button type="button"
                         @click="startNewThread()"
-                        class="w-full min-h-10 px-3 rounded-xl bg-burgundy hover:bg-burgundy/90 text-[#FAF7F1] text-xs font-semibold flex items-center justify-center gap-2 transition">
+                        class="flex-1 min-h-10 px-3 rounded-xl bg-burgundy hover:bg-burgundy/90 text-[#FAF7F1] text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer">
                     <span>+ Percakapan Baru</span>
+                </button>
+                <button type="button" @click="historyOpen = false" aria-label="Tutup panel riwayat"
+                        class="md:hidden min-h-10 min-w-10 inline-flex items-center justify-center rounded-xl border border-[#241A15]/12 text-ink hover:bg-sand/60">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
                 </button>
             </div>
             <div class="flex-1 overflow-y-auto p-2 space-y-1">
                 <template x-if="threads.length === 0">
-                    <p class="px-2 py-6 text-center text-[11px] text-muted-mono">
-                        Belum ada riwayat diskusi operasional.
-                    </p>
+                    <p class="px-2 py-6 text-center text-[11px] text-muted-mono">Belum ada riwayat diskusi operasional.</p>
                 </template>
                 <template x-for="thr in threads" :key="thr.id">
                     <div class="group relative rounded-xl transition"
                          :class="activeThreadId === thr.id ? 'bg-[#241A15] text-[#FAF7F1]' : 'hover:bg-[#241A15]/6 text-ink'">
-                        <button type="button"
-                                @click="selectThread(thr.id)"
-                                class="w-full text-left px-3 py-2.5 pr-12 rounded-xl">
-                            <p class="text-xs font-semibold truncate" x-text="thr.title"></p>
-                            <p class="font-mono text-[10px] mt-0.5 opacity-70" x-text="thr.updated_at || ''"></p>
-                        </button>
-                        <div class="absolute right-1.5 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5">
-                            <button type="button"
-                                    @click.stop="renameThread(thr)"
-                                    title="Ubah judul"
-                                    class="p-1.5 rounded-lg hover:bg-black/15 text-[10px]">
-                                Edit
-                            </button>
-                            <button type="button"
-                                    @click.stop="deleteThread(thr.id)"
-                                    title="Hapus percakapan"
-                                    class="p-1.5 rounded-lg hover:bg-rose-600/20 text-[10px]">
-                                Hapus
-                            </button>
-                        </div>
+                        <template x-if="editingThreadId === thr.id">
+                            <form @submit.prevent="saveRename(thr)" class="p-2 space-y-1.5">
+                                <input type="text" x-model="editingTitle" @keydown.escape.prevent="cancelRename()"
+                                       class="w-full rounded-lg bg-white border border-burgundy/40 px-2.5 py-1.5 text-xs text-ink focus:outline-none"
+                                       placeholder="Judul percakapan...">
+                                <div class="flex items-center justify-end gap-1.5">
+                                    <button type="button" @click="cancelRename()" class="px-2 py-0.5 rounded-md text-[10px] font-medium opacity-80 hover:opacity-100">Batal</button>
+                                    <button type="submit" class="px-2.5 py-0.5 rounded-md bg-burgundy text-[#FAF7F1] text-[10px] font-semibold">Simpan</button>
+                                </div>
+                            </form>
+                        </template>
+                        <template x-if="editingThreadId !== thr.id">
+                            <div class="flex items-center gap-1 px-2 py-2">
+                                <button type="button" @click="selectThread(thr.id)" class="flex-1 min-w-0 text-left px-1 cursor-pointer">
+                                    <p class="text-xs font-semibold truncate" x-text="thr.title"></p>
+                                    <p class="font-mono text-[10px] mt-0.5 opacity-70" x-text="thr.updated_at || ''"></p>
+                                </button>
+                                <div class="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
+                                    <button type="button" @click.stop="beginRename(thr)" title="Ubah judul" class="p-1.5 rounded-lg hover:bg-black/15 text-[10px] cursor-pointer">Edit</button>
+                                    <button type="button" @click.stop="confirmDeleteThread(thr)" title="Hapus percakapan" class="p-1.5 rounded-lg hover:bg-rose-600/20 text-[10px] cursor-pointer">Hapus</button>
+                                </div>
+                            </div>
+                        </template>
                     </div>
                 </template>
             </div>
@@ -218,20 +229,26 @@
         <div class="mgr-chat-main bg-[#FAF7F1]">
             {{-- Console Header --}}
             <div class="px-4 sm:px-5 py-3 border-b border-[#241A15]/10 bg-ivory flex flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                        <h2 class="font-serif text-lg font-semibold text-ink truncate"
-                            x-text="activeThreadTitle()"></h2>
-                        <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-sand text-ink border border-[#241A15]/15">
-                            Akses: Operasional (Read-Only)
-                        </span>
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <button type="button" @click="historyOpen = !historyOpen" aria-label="Toggle riwayat percakapan"
+                            class="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[#241A15]/12 bg-[#FAF7F1] hover:bg-sand/70 text-ink shrink-0 transition-colors cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h10M4 18h16"/>
+                        </svg>
+                    </button>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <h2 class="font-serif text-lg font-semibold text-ink truncate" x-text="activeThreadTitle()"></h2>
+                            <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-sand text-ink border border-[#241A15]/15">
+                                Akses: Operasional (Read-Only)
+                            </span>
+                        </div>
+                        <p class="text-[11px] text-muted-mono mt-0.5 truncate">
+                            Tanya penjualan, prediksi N-HiTS, menu/HPP/margin, stok &amp; ROP, supplier, serta booking ruang.
+                        </p>
                     </div>
-                    <p class="text-[11px] text-muted-mono mt-0.5">
-                        Tanya penjualan, prediksi N-HiTS, menu/HPP/margin, stok &amp; ROP, supplier, serta booking ruang.
-                    </p>
                 </div>
-                <button type="button"
-                        @click="startNewThread()"
+                <button type="button" @click="startNewThread()"
                         class="md:hidden min-h-9 px-3 rounded-lg bg-burgundy text-[#FAF7F1] text-xs font-semibold">
                     + Baru
                 </button>
@@ -347,11 +364,20 @@
                     </div>
                 </template>
 
-                {{-- Loading Indicator --}}
-                <div x-show="sending" x-cloak class="flex justify-start mgr-enter">
-                    <div class="rounded-2xl rounded-tl-sm border border-[#241A15]/10 bg-white px-5 py-3.5 text-xs text-muted-mono flex items-center gap-2.5">
-                        <span class="inline-block w-2 h-2 rounded-full bg-burgundy animate-pulse"></span>
-                        <span>Membaca data operasional terbaru...</span>
+                {{-- Optimistic User Bubble + Loading Indicator --}}
+                <div x-show="sending" x-cloak class="space-y-3 mgr-enter">
+                    <template x-if="pendingMessage">
+                        <div class="flex justify-end">
+                            <div class="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#241A15] text-[#FAF7F1] px-4 py-3 text-sm leading-relaxed shadow-xs">
+                                <p class="whitespace-pre-line" x-text="pendingMessage"></p>
+                            </div>
+                        </div>
+                    </template>
+                    <div class="flex justify-start">
+                        <div class="rounded-2xl rounded-tl-sm border border-[#241A15]/10 bg-white px-5 py-3.5 text-xs text-muted-mono flex items-center gap-2.5">
+                            <span class="inline-block w-2 h-2 rounded-full bg-burgundy animate-pulse"></span>
+                            <span>Membaca data operasional terbaru...</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -446,12 +472,17 @@ function managerAssistantApp(config) {
         activeThreadId: (config.threads && config.threads.length > 0) ? config.threads[0].id : '',
         quickPrompts: Array.isArray(config.quickPrompts) ? config.quickPrompts : [],
         draft: config.initialMessage || '',
+        pendingMessage: '',
         sending: false,
         errorMsg: '',
+        historyOpen: window.innerWidth >= 768,
+        editingThreadId: null,
+        editingTitle: '',
 
         init() {
             this.$nextTick(() => this.scrollToBottom());
             if (this.draft && this.draft.trim().length >= 2) {
+                this.activeThreadId = '';
                 this.submitDraft();
             }
         },
@@ -472,14 +503,88 @@ function managerAssistantApp(config) {
 
         startNewThread() {
             this.activeThreadId = '';
+            this.editingThreadId = null;
             this.errorMsg = '';
+            if (window.innerWidth < 768) this.historyOpen = false;
             this.$nextTick(() => this.scrollToBottom());
         },
 
         selectThread(id) {
             this.activeThreadId = id;
+            this.editingThreadId = null;
             this.errorMsg = '';
+            if (window.innerWidth < 768) this.historyOpen = false;
             this.$nextTick(() => this.scrollToBottom());
+        },
+
+        beginRename(thr) {
+            this.editingThreadId = thr.id;
+            this.editingTitle = thr.title || '';
+        },
+
+        cancelRename() {
+            this.editingThreadId = null;
+            this.editingTitle = '';
+        },
+
+        async saveRename(thr) {
+            const nextTitle = (this.editingTitle || '').trim();
+            if (nextTitle.length < 2) return;
+            try {
+                const resp = await fetch(`${config.renameUrlBase}/${encodeURIComponent(thr.id)}`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': config.csrfToken,
+                    },
+                    body: JSON.stringify({ title: nextTitle }),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (resp.ok) {
+                    thr.title = data.title || nextTitle;
+                    this.cancelRename();
+                } else {
+                    this.errorMsg = data.message || 'Gagal mengubah judul percakapan.';
+                }
+            } catch (_) {
+                this.errorMsg = 'Gagal mengubah judul percakapan.';
+            }
+        },
+
+        confirmDeleteThread(thr) {
+            window.dispatchEvent(new CustomEvent('brise-confirm', {
+                detail: {
+                    title: 'Hapus Riwayat Percakapan?',
+                    message: `Riwayat diskusi "${thr.title || 'Tanpa judul'}" akan dihapus permanen.`,
+                    confirmText: 'Ya, Hapus',
+                    variant: 'danger',
+                    onConfirm: () => this.deleteThread(thr.id),
+                },
+            }));
+        },
+
+        async deleteThread(id) {
+            try {
+                const resp = await fetch(`${config.renameUrlBase}/${encodeURIComponent(id)}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': config.csrfToken,
+                    },
+                });
+                if (resp.ok) {
+                    this.threads = this.threads.filter(t => t.id !== id);
+                    if (this.activeThreadId === id) {
+                        this.activeThreadId = this.threads.length > 0 ? this.threads[0].id : '';
+                    }
+                } else {
+                    const data = await resp.json().catch(() => ({}));
+                    this.errorMsg = data.message || 'Gagal menghapus percakapan.';
+                }
+            } catch (_) {
+                this.errorMsg = 'Gagal menghapus percakapan.';
+            }
         },
 
         submitDraft() {
@@ -494,7 +599,9 @@ function managerAssistantApp(config) {
             if (msg.length < 2 || this.sending) return;
 
             this.errorMsg = '';
+            this.pendingMessage = msg;
             this.sending = true;
+            this.$nextTick(() => this.scrollToBottom());
 
             try {
                 const resp = await fetch(config.chatUrl, {
@@ -510,9 +617,10 @@ function managerAssistantApp(config) {
                     }),
                 });
 
-                const data = await resp.json();
+                const data = await resp.json().catch(() => ({}));
                 if (!resp.ok) {
                     this.errorMsg = data.message || 'Gagal memproses pertanyaan.';
+                    this.draft = msg;
                     return;
                 }
 
@@ -528,6 +636,7 @@ function managerAssistantApp(config) {
                 } else {
                     thread.title = data.thread_title || thread.title;
                     thread.updated_at = data.updated_at || thread.updated_at;
+                    this.threads = [thread, ...this.threads.filter(t => t.id !== thread.id)];
                 }
 
                 this.activeThreadId = thread.id;
@@ -545,45 +654,12 @@ function managerAssistantApp(config) {
                 });
 
                 this.$nextTick(() => this.scrollToBottom());
-            } catch (e) {
+            } catch (_) {
                 this.errorMsg = 'Koneksi bermasalah saat menghubungi server.';
+                this.draft = msg;
             } finally {
                 this.sending = false;
-            }
-        },
-
-        async renameThread(thr) {
-            const nextTitle = window.prompt('Judul baru percakapan:', thr.title);
-            if (!nextTitle || nextTitle.trim().length < 2) return;
-            const resp = await fetch(`${config.renameUrlBase}/${encodeURIComponent(thr.id)}`, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': config.csrfToken,
-                },
-                body: JSON.stringify({ title: nextTitle.trim() }),
-            });
-            if (resp.ok) {
-                const data = await resp.json();
-                thr.title = data.title;
-            }
-        },
-
-        async deleteThread(id) {
-            if (!window.confirm('Hapus percakapan ini?')) return;
-            const resp = await fetch(`${config.renameUrlBase}/${encodeURIComponent(id)}`, {
-                method: 'DELETE',
-                headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': config.csrfToken,
-                },
-            });
-            if (resp.ok) {
-                this.threads = this.threads.filter(t => t.id !== id);
-                if (this.activeThreadId === id) {
-                    this.activeThreadId = this.threads.length > 0 ? this.threads[0].id : '';
-                }
+                this.pendingMessage = '';
             }
         },
 
@@ -592,12 +668,22 @@ function managerAssistantApp(config) {
             if (el) el.scrollTop = el.scrollHeight;
         },
 
+        escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        },
+
         renderMarkdown(raw) {
             const text = String(raw || '');
-            let html = text;
+            let html = '';
             if (window.marked && window.DOMPurify) {
                 html = window.DOMPurify.sanitize(window.marked.parse(text, { breaks: true, gfm: true }));
                 html = html.replace(/<table/g, '<div class="mgr-table-wrap"><table').replace(/<\/table>/g, '</table></div>');
+            } else {
+                html = '<p>' + this.escapeHtml(text).replace(/\n/g, '<br>') + '</p>';
             }
             if (window.katex && window.renderMathInElement) {
                 const temp = document.createElement('div');
@@ -609,9 +695,10 @@ function managerAssistantApp(config) {
                             { left: '$', right: '$', display: false },
                         ],
                         throwOnError: false,
+                        trust: false,
                     });
                     return temp.innerHTML;
-                } catch (e) {}
+                } catch (_) {}
             }
             return html;
         },

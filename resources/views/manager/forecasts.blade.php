@@ -78,7 +78,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <x-stat-card
                 label="Akurasi Prediksi Historis"
-                :value="$accPct !== null ? '±'.$accPct.'%' : '—'"
+                :value="$accPct !== null ? '±'.$accPct.'%' : '-'"
                 :badge="$accPct !== null && $accPct >= 88 ? 'Sangat Baik' : ($accPct !== null ? 'Cukup' : 'Belum Ada')"
                 :badgeVariant="$accPct !== null && $accPct >= 88 ? 'success' : 'warning'">
                 Rata-rata selisih harian: <span class="font-mono text-ink">{{ $activeRun->mae !== null ? 'Rp '.number_format((float) $activeRun->mae, 0, ',', '.') : '-' }}</span>

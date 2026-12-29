@@ -163,9 +163,23 @@
     </div>
 
     {{-- TAB 2: Komposisi Resep BOM --}}
-    <div x-show="tab === 'bom'" x-cloak class="grid grid-cols-1 md:grid-cols-2 gap-5">
-        @foreach ($menus->take(20) as $menu)
-            <article class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 shadow-xs space-y-3.5">
+    <div x-show="tab === 'bom'" x-cloak x-data="{ bomSearch: '' }" class="space-y-4">
+        <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h2 class="font-serif text-lg font-semibold text-ink">Komposisi Resep BOM ({{ $menus->count() }} Menu)</h2>
+                <p class="text-xs text-muted-mono">HPP &amp; margin menu dihitung otomatis setiap kali resep atau harga satuan bahan baku diperbarui.</p>
+            </div>
+            <label for="bom-menu-search" class="sr-only">Cari menu di tab BOM</label>
+            <input id="bom-menu-search"
+                   type="search"
+                   x-model="bomSearch"
+                   placeholder="Cari nama atau SKU menu..."
+                   class="w-full sm:w-64 min-h-11 rounded-xl border border-[#241A15]/18 bg-white px-3.5 text-xs text-ink">
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        @foreach ($menus as $menu)
+            <article x-show="!bomSearch.trim() || @js(mb_strtolower($menu->name.' '.$menu->sku)).includes(bomSearch.trim().toLowerCase())"
+                     class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 shadow-xs space-y-3.5">
                 <div class="flex items-start justify-between gap-2 border-b border-[#241A15]/10 pb-2.5">
                     <div>
                         <p class="font-mono text-[10px] text-burgundy">{{ $menu->sku }}</p>
@@ -221,7 +235,7 @@
                     </div>
                     <div class="col-span-3">
                         <label class="sr-only">Takaran</label>
-                        <input type="number" name="quantity_required" step="0.5" min="0.5" required placeholder="Qty"
+                        <input type="number" name="quantity_required" step="any" min="0.01" required placeholder="Qty"
                                class="w-full min-h-10 rounded-lg border border-[#241A15]/18 bg-white px-2.5 py-1.5 text-xs font-mono">
                     </div>
                     <div class="col-span-3">
@@ -232,6 +246,7 @@
                 </form>
             </article>
         @endforeach
+        </div>
     </div>
 
     {{-- TAB 3: Stok Bahan, Mutasi & Terima Barang PO --}}
@@ -314,7 +329,7 @@
                                             <option value="waste">Waste / Rusak (-)</option>
                                             <option value="opname_adjustment">Opname Stok (=)</option>
                                         </select>
-                                        <input type="number" name="quantity" step="0.5" min="0.5" required placeholder="Qty ({{ $ing->unit }})"
+                                        <input type="number" name="quantity" step="any" min="0" required placeholder="Qty ({{ $ing->unit }})"
                                                class="w-28 min-h-10 rounded-lg border border-[#241A15]/18 bg-white px-2.5 py-1 text-xs font-mono">
                                         <input type="text" name="notes" placeholder="Catatan"
                                                class="w-36 min-h-10 rounded-lg border border-[#241A15]/18 bg-white px-2.5 py-1 text-xs">

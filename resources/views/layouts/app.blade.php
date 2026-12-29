@@ -327,7 +327,7 @@
                     <div x-show="notifOpen"
                          x-cloak
                          @click.outside="notifOpen = false"
-                         class="absolute right-0 mt-2 w-80 sm:w-96 bg-ivory rounded-2xl border border-[#241A15]/15 shadow-xl overflow-hidden z-50">
+                         class="absolute right-0 mt-2 w-[min(22rem,calc(100vw-1.5rem))] sm:w-96 bg-ivory rounded-2xl border border-[#241A15]/15 shadow-xl overflow-hidden z-50">
                         <div class="px-4 py-3 border-b border-[#241A15]/10 bg-[#FAF7F1] flex items-center justify-between gap-2">
                             <p class="text-xs font-semibold text-ink">
                                 Notifikasi ({{ $unreadNotificationCount ?? 0 }} belum dibaca)
