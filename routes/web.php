@@ -60,7 +60,9 @@ Route::prefix('manager')
         Route::delete('/asisten-ai/threads/{threadId}', [ManagerAssistantController::class, 'deleteThread'])->name('assistant.threads.delete');
 
         Route::get('/penjualan', [ManagerSalesController::class, 'index'])->name('sales.index');
-        Route::post('/penjualan', [ManagerSalesController::class, 'store'])->name('sales.store');
+        Route::get('/penjualan/template/{format}', [ManagerSalesController::class, 'downloadTemplate'])
+            ->whereIn('format', ['csv', 'xlsx'])
+            ->name('sales.template');
         Route::post('/penjualan/csv-preview', [ManagerSalesController::class, 'previewCsv'])->name('sales.csv-preview');
         Route::post('/penjualan/csv-import', [ManagerSalesController::class, 'importCsv'])->name('sales.csv-import');
         Route::post('/penjualan/csv-clear', [ManagerSalesController::class, 'clearCsvPreview'])->name('sales.csv-clear');

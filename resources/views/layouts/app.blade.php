@@ -187,13 +187,13 @@
                             <span :class="sidebarCollapsed ? 'lg:hidden' : ''" class="truncate">Asisten AI Operasional</span>
                         </a>
                         <a href="{{ route('manager.sales.index') }}"
-                           title="Penjualan & Impor CSV"
+                           title="Impor Penjualan (CSV/XLSX)"
                            :class="sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''"
                            class="{{ $navBase }} {{ request()->routeIs('manager.sales.*') ? $navActive : $navIdle }}">
                             <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 14l2 2 4-4m-9 8h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
                             </svg>
-                            <span :class="sidebarCollapsed ? 'lg:hidden' : ''" class="truncate">Penjualan &amp; Impor CSV</span>
+                            <span :class="sidebarCollapsed ? 'lg:hidden' : ''" class="truncate">Impor Penjualan (CSV/XLSX)</span>
                         </a>
                         <a href="{{ route('manager.forecasts.index') }}"
                            title="Prediksi Penjualan & Stok"

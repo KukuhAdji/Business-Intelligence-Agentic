@@ -21,6 +21,7 @@ use App\Models\Supplier;
 use App\Models\SupplierOrder;
 use App\Models\User;
 use App\Services\ReservationBookingService;
+use App\Services\SpreadsheetSalesParser;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -450,44 +451,145 @@ class BriseProductionFlowTest extends TestCase
         $this->assertSame(Reservation::STATUS_CANCELLED, $rebooked['reservation']->fresh()->status);
     }
 
-    public function test_3_manager_sales_recording_bom_deduction_and_csv_batch_import(): void
+    public function test_3_manager_weekly_monthly_csv_and_xlsx_import_bom_deduction_and_pos_removed(): void
     {
+        // Manual POS kasir endpoint is removed; sales page shows weekly/monthly CSV & XLSX importer only.
         $this->actingAs($this->manager)
-            ->post(route('manager.sales.store'), [
-                'payment_method' => 'qris',
-                'items' => [
-                    [
-                        'menu_item_id' => $this->signatureLatte->id,
-                        'quantity' => 3,
-                        'discount_idr' => 0,
-                    ],
-                ],
+            ->post('/manager/penjualan', [])
+            ->assertStatus(405);
+
+        $this->actingAs($this->manager)
+            ->get(route('manager.sales.index'))
+            ->assertOk()
+            ->assertSee('Rekap Mingguan (7 Hari)')
+            ->assertSee('Rekap Bulanan (28-31 Hari)')
+            ->assertDontSee('Input Transaksi Kasir');
+
+        // 1. Template download works for both .xlsx (weekly) and .csv (monthly).
+        $xlsxTemplateResp = $this->actingAs($this->manager)
+            ->get(route('manager.sales.template', ['format' => 'xlsx', 'period' => 'weekly']))
+            ->assertOk();
+        $this->assertStringStartsWith("PK\x03\x04", $xlsxTemplateResp->getContent());
+
+        $csvTemplateResp = $this->actingAs($this->manager)
+            ->get(route('manager.sales.template', ['format' => 'csv', 'period' => 'monthly']))
+            ->assertOk();
+        $this->assertStringContainsString('sold_at,menu_sku,quantity,discount_idr,payment_method', $csvTemplateResp->getContent());
+
+        // 2. Weekly CSV import (semicolon delimiter, multi-day daily dates, 1 bad SKU row skipped).
+        $d1 = now()->subDays(3)->setTime(10, 0)->toDateTimeString();
+        $d2 = now()->subDays(2)->setTime(14, 30)->toDateTimeString();
+        $csvContent = "sold_at;menu_sku;quantity;payment_method;discount_idr\n"
+            ."{$d1};MNU-BRS-01;3;qris;0\n"
+            ."{$d2};MNU-BRS-01;2;tunai;0\n"
+            ."{$d2};SKU-TIDAK-ADA;1;cash;0\n";
+        $csvFile = UploadedFile::fake()->createWithContent('rekap-mingguan.csv', $csvContent);
+
+        $this->actingAs($this->manager)
+            ->post(route('manager.sales.csv-preview'), [
+                'sales_file' => $csvFile,
+                'period_type' => 'weekly',
             ])
+            ->assertRedirect(route('manager.sales.index'))
+            ->assertSessionHas('sales_csv_preview');
+
+        $csvPreview = session('sales_csv_preview');
+        $this->assertSame('CSV', $csvPreview['file_format']);
+        $this->assertSame('Mingguan', $csvPreview['period_label']);
+        $this->assertCount(2, $csvPreview['valid_rows']);
+        $this->assertCount(1, $csvPreview['error_rows']);
+        $this->assertSame(2, $csvPreview['unique_days_count']);
+        $this->assertTrue($csvPreview['nhits_ready']);
+
+        $this->actingAs($this->manager)
+            ->post(route('manager.sales.csv-import'), ['skip_duplicates' => 1])
             ->assertRedirect(route('manager.sales.index'));
 
-        $this->assertEquals(1946.0, (float) $this->coffeeBeans->fresh()->current_stock);
-        $this->assertEquals(4550.0, (float) $this->milk->fresh()->current_stock);
+        // 5x BRISE Signature Latte -> 5*18=90g beans (2000 -> 1910), 5*150=750ml milk (5000 -> 4250).
+        $this->assertEquals(1910.0, (float) $this->coffeeBeans->fresh()->current_stock);
+        $this->assertEquals(4250.0, (float) $this->milk->fresh()->current_stock);
         $this->assertDatabaseHas('stock_movements', [
             'ingredient_id' => $this->coffeeBeans->id,
             'movement_type' => 'sale_deduction',
         ]);
 
-        $csvContent = "sold_at,menu_sku,quantity,payment_method,discount_idr\n"
-            .now()->toDateTimeString().",MNU-BRS-01,2,cash,0\n"
-            .now()->toDateTimeString().",SKU-TIDAK-ADA,1,cash,0\n";
-        $csvFile = UploadedFile::fake()->createWithContent('rekap-kasir.csv', $csvContent);
-
+        // 3. Re-uploading the exact same weekly CSV detects duplicates and skips them safely.
+        $dupFile = UploadedFile::fake()->createWithContent('rekap-mingguan-dup.csv', $csvContent);
         $this->actingAs($this->manager)
-            ->post(route('manager.sales.csv-preview'), ['csv_file' => $csvFile])
-            ->assertRedirect(route('manager.sales.index', ['tab' => 'csv']))
-            ->assertSessionHas('sales_csv_preview');
-
-        $this->actingAs($this->manager)
-            ->post(route('manager.sales.csv-import'))
+            ->post(route('manager.sales.csv-preview'), [
+                'sales_file' => $dupFile,
+                'period_type' => 'weekly',
+            ])
             ->assertRedirect(route('manager.sales.index'));
+        $this->assertSame(2, session('sales_csv_preview')['duplicate_count']);
 
+        $this->actingAs($this->manager)
+            ->post(route('manager.sales.csv-import'), ['skip_duplicates' => 1])
+            ->assertRedirect(route('manager.sales.index'))
+            ->assertSessionHas('warning');
+
+        // Stock must remain unchanged after duplicate skip!
         $this->assertEquals(1910.0, (float) $this->coffeeBeans->fresh()->current_stock);
         $this->assertEquals(4250.0, (float) $this->milk->fresh()->current_stock);
+
+        // 4. Monthly XLSX import (real Office Open XML .xlsx binary across multiple days + Excel serial date).
+        $parser = app(SpreadsheetSalesParser::class);
+        $dayA = now()->subDays(18)->setTime(9, 15);
+        $dayB = now()->subDays(10)->setTime(16, 45);
+        $dayC = now()->subDays(5)->setTime(19, 0);
+        // Compute Excel serial number for dayC (timezone-naive days since 1899-12-30).
+        $excelEpoch = Carbon::create(1899, 12, 30, 0, 0, 0, 'UTC');
+        $dayCUtcWall = Carbon::createFromFormat('Y-m-d H:i:s', $dayC->format('Y-m-d H:i:s'), 'UTC');
+        $serialDayC = round($excelEpoch->diffInSeconds($dayCUtcWall) / 86400, 6);
+
+        $xlsxBinary = $parser->buildXlsxTemplate(
+            headers: ['sold_at', 'menu_sku', 'quantity', 'discount_idr', 'payment_method'],
+            rows: [
+                [$dayA->format('Y-m-d H:i:s'), 'MNU-BRS-01', 2, 0, 'qris'],
+                [$dayB->format('d/m/Y H:i'), 'MNU-BRS-01', 1, 0, 'debit'],
+                [$serialDayC, 'MNU-BRS-01', 2, 0, 'transfer'],
+            ],
+            sheetTitle: 'Rekap Bulanan',
+        );
+        $xlsxFile = UploadedFile::fake()->createWithContent('rekap-bulanan.xlsx', $xlsxBinary);
+
+        $this->actingAs($this->manager)
+            ->post(route('manager.sales.csv-preview'), [
+                'sales_file' => $xlsxFile,
+                'period_type' => 'monthly',
+            ])
+            ->assertRedirect(route('manager.sales.index'));
+
+        $xlsxPreview = session('sales_csv_preview');
+        $this->assertSame('XLSX', $xlsxPreview['file_format']);
+        $this->assertSame('Bulanan', $xlsxPreview['period_label']);
+        $this->assertCount(3, $xlsxPreview['valid_rows']);
+        $this->assertCount(0, $xlsxPreview['error_rows']);
+        $this->assertSame(3, $xlsxPreview['unique_days_count']);
+        $this->assertTrue($xlsxPreview['nhits_ready']);
+
+        $this->actingAs($this->manager)
+            ->post(route('manager.sales.csv-import'), ['skip_duplicates' => 1])
+            ->assertRedirect(route('manager.sales.index'))
+            ->assertSessionHas('success');
+
+        // +5 more Signature Latte -> -90g beans (1910 -> 1820), -750ml milk (4250 -> 3500).
+        $this->assertEquals(1820.0, (float) $this->coffeeBeans->fresh()->current_stock);
+        $this->assertEquals(3500.0, (float) $this->milk->fresh()->current_stock);
+
+        // 5. Single-day aggregated file uploaded as Weekly triggers N-HiTS daily distribution warning.
+        $singleDayCsv = "sold_at,menu_sku,quantity,discount_idr,payment_method\n"
+            .now()->subDay()->format('Y-m-d 12:00:00').",MNU-BRS-01,25,0,qris\n";
+        $singleDayFile = UploadedFile::fake()->createWithContent('agregat-1-hari.csv', $singleDayCsv);
+        $this->actingAs($this->manager)
+            ->post(route('manager.sales.csv-preview'), [
+                'sales_file' => $singleDayFile,
+                'period_type' => 'weekly',
+            ])
+            ->assertRedirect(route('manager.sales.index'));
+        $singlePreview = session('sales_csv_preview');
+        $this->assertFalse($singlePreview['nhits_ready']);
+        $this->assertNotEmpty($singlePreview['nhits_warnings']);
     }
 
     public function test_4_supply_chain_dispatch_signed_supplier_confirmation_and_manager_goods_receiving(): void

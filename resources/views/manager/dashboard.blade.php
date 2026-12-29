@@ -57,13 +57,13 @@
         <div class="space-y-1">
             <p class="text-xs font-semibold text-burgundy">Siklus Kerja Harian</p>
             <p class="text-sm font-semibold text-ink">
-                Catat penjualan harian, lalu perbarui prediksi 30 hari agar peringatan stok bulan depan terkirim otomatis ke Pemilik.
+                Impor rekap penjualan mingguan atau bulanan (.xlsx / .csv), lalu perbarui prediksi 30 hari agar peringatan stok bulan depan terkirim otomatis ke Pemilik.
             </p>
         </div>
         <div class="flex flex-wrap gap-2.5 shrink-0">
             <a href="{{ route('manager.sales.index') }}"
                class="min-h-11 inline-flex items-center px-4 rounded-xl border border-[#241A15]/20 bg-ivory hover:bg-sand text-xs font-semibold text-ink transition-colors">
-                Catat Penjualan / Impor CSV
+                Impor Penjualan (CSV / XLSX)
             </a>
             <a href="{{ route('manager.forecasts.index') }}"
                class="min-h-11 inline-flex items-center px-5 rounded-xl bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] text-xs font-semibold transition-colors">
@@ -82,7 +82,7 @@
             heightClass="h-64 sm:h-72"
             :empty="! $revenue7dChart['hasData']"
             emptyTitle="Belum ada transaksi dalam 14 hari terakhir."
-            emptyDescription="Catat penjualan kasir atau impor CSV untuk mulai melihat tren mingguan."
+            emptyDescription="Impor rekap penjualan mingguan atau bulanan (.xlsx / .csv) untuk mulai melihat tren mingguan."
             :summary="$revenue7dChart['summary']" />
 
         <x-chart-card
