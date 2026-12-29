@@ -368,14 +368,16 @@
                                     <button type="button"
                                             @click.stop="beginRename(thread)"
                                             title="Ubah judul chat"
+                                            aria-label="Ubah judul chat"
                                             class="p-1.5 rounded-lg text-muted-mono hover:text-ink hover:bg-sand/80 transition-colors cursor-pointer">
                                         <svg class="agy-icon-sm" width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/>
                                         </svg>
                                     </button>
                                     <button type="button"
-                                            @click.stop="deleteThread(thread)"
+                                            @click.stop="confirmDeleteThread(thread)"
                                             title="Hapus riwayat chat"
+                                            aria-label="Hapus riwayat chat"
                                             class="p-1.5 rounded-lg text-muted-mono hover:text-[#9F1239] hover:bg-rose-50 transition-colors cursor-pointer">
                                         <svg class="agy-icon-sm" width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
@@ -759,8 +761,8 @@
                             </button>
                             <button type="button"
                                     :disabled="decidingProposalId === prop.id"
-                                    @click="decideProposal(prop, 'reject')"
-                                    class="py-1.5 px-2.5 rounded-lg border border-[#241A15]/15 bg-white hover:bg-rose-50 hover:text-[#9F1239] disabled:opacity-50 text-ink text-[11px] font-medium transition-colors cursor-pointer">
+                                    @click="confirmProposalDecision(prop, 'reject')"
+                                    class="py-1.5 px-2.5 rounded-lg border border-[#241A15]/15 bg-white hover:bg-rose-50 hover:text-[#9F1239] disabled:opacity-50 text-ink text-xs font-medium transition-colors cursor-pointer">
                                 Tolak
                             </button>
                         </div>
@@ -896,9 +898,25 @@ function ownerCommandConsole(config) {
             el.style.height = nextHeight + 'px';
             el.style.overflowY = el.scrollHeight > 168 ? 'auto' : 'hidden';
         },
+        confirmProposalDecision(prop, decision) {
+            if (decision === 'reject') {
+                window.dispatchEvent(new CustomEvent('brise-confirm', {
+                    detail: {
+                        title: 'Tolak Proposal AI?',
+                        message: `Proposal "${prop.title}" (${prop.proposal_code}) akan ditolak dan tidak dijalankan.`,
+                        confirmText: 'Ya, Tolak',
+                        variant: 'danger',
+                        onConfirm: () => this.decideProposal(prop, 'reject'),
+                    }
+                }));
+                return;
+            }
+            this.decideProposal(prop, decision);
+        },
         async decideProposal(prop, decision) {
             if (this.decidingProposalId) return;
             this.decidingProposalId = prop.id;
+            this.errorMsg = '';
             const url = config.decideProposalUrlTemplate.replace('__PROPOSAL__', encodeURIComponent(prop.id));
             try {
                 const res = await fetch(url, {
@@ -912,6 +930,9 @@ function ownerCommandConsole(config) {
                 });
                 if (res.ok) {
                     this.pendingProposals = this.pendingProposals.filter(p => p.id !== prop.id);
+                } else {
+                    const errData = await res.json().catch(() => ({}));
+                    this.errorMsg = errData.message || 'Gagal memproses keputusan proposal. Silakan coba lagi.';
                 }
             } catch (_) {
                 this.errorMsg = 'Gagal memproses keputusan proposal.';
@@ -993,6 +1014,17 @@ function ownerCommandConsole(config) {
             } catch (_) {
                 this.errorMsg = 'Gagal mengubah judul riwayat chat.';
             }
+        },
+        confirmDeleteThread(thread) {
+            window.dispatchEvent(new CustomEvent('brise-confirm', {
+                detail: {
+                    title: 'Hapus Riwayat Percakapan?',
+                    message: `Riwayat chat "${thread.title || 'Tanpa judul'}" akan dihapus permanen.`,
+                    confirmText: 'Ya, Hapus',
+                    variant: 'danger',
+                    onConfirm: () => this.deleteThread(thread),
+                }
+            }));
         },
         async deleteThread(thread) {
             const url = config.deleteUrlTemplate.replace('__THREAD__', encodeURIComponent(thread.id));
@@ -1151,6 +1183,25 @@ function ownerCommandConsole(config) {
             const recIdx = choices.findIndex(c => c.recommended);
             return String(recIdx >= 0 ? recIdx : 0);
         },
+        sanitizeHtml(dirtyHtml) {
+            const doc = new DOMParser().parseFromString(String(dirtyHtml || ''), 'text/html');
+            const blockedTags = ['script', 'iframe', 'object', 'embed', 'style', 'link', 'meta', 'base', 'form'];
+            blockedTags.forEach((tag) => {
+                doc.body.querySelectorAll(tag).forEach((el) => el.remove());
+            });
+            doc.body.querySelectorAll('*').forEach((el) => {
+                for (const attr of Array.from(el.attributes)) {
+                    const name = attr.name.toLowerCase();
+                    const val = (attr.value || '').trim().toLowerCase();
+                    if (name.startsWith('on') || name === 'srcdoc') {
+                        el.removeAttribute(attr.name);
+                    } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && (val.startsWith('javascript:') || val.startsWith('data:text/html'))) {
+                        el.removeAttribute(attr.name);
+                    }
+                }
+            });
+            return doc.body.innerHTML;
+        },
         renderMarkdownLatex(rawText) {
             if (!rawText) return '';
             const mathBlocks = [];
@@ -1180,6 +1231,7 @@ function ownerCommandConsole(config) {
                 ? window.marked.parse(text)
                 : '<p>' + this.escapeHtml(text).replace(/\n/g, '<br>') + '</p>';
 
+            html = this.sanitizeHtml(html);
             html = html.replace(/<table>/g, '<div class="agy-table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 
             for (const block of mathBlocks) {

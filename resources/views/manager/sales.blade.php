@@ -1,7 +1,7 @@
 @extends('layouts.app')
 
-@section('title', 'Input & Impor Penjualan Ril')
-@section('header', 'Input & Impor Data Penjualan Ril')
+@section('title', 'Input & Impor Penjualan Riil')
+@section('header', 'Input & Impor Data Penjualan Riil')
 
 @section('content')
 <div class="space-y-6" x-data="{ mode: '{{ request('tab', 'pos') === 'csv' || ! empty($csvPreview) ? 'csv' : 'pos' }}' }">
@@ -11,12 +11,12 @@
             <div class="space-y-0.5">
                 <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-burgundy font-semibold">Data Penjualan Baru Tercatat</p>
                 <p class="text-sm text-ink">
-                    Terdapat <strong class="font-mono tabular-nums">{{ number_format($newSalesSinceForecast, 0, ',', '.') }}</strong> transaksi baru sejak prediksi terakhir. Jalankan analisa N-HiTS 30 hari agar proyeksi stok bulan depan tetap akurat.
+                    Terdapat <strong class="font-mono tabular-nums">{{ number_format($newSalesSinceForecast, 0, ',', '.') }}</strong> transaksi baru sejak prediksi terakhir. Perbarui prediksi 30 hari agar peringatan stok bulan depan tetap akurat.
                 </p>
             </div>
             <a href="{{ route('manager.forecasts.index') }}"
                class="min-h-11 inline-flex items-center justify-center px-5 rounded-xl bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] text-xs font-semibold shrink-0">
-                Jalankan Analisa N-HiTS 30 Hari
+                Perbarui Prediksi 30 Hari
             </a>
         </div>
     @endif

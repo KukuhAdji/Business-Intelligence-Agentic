@@ -11,280 +11,337 @@
         ->unique('slug')
         ->values();
 
-    $heroPhoto = $highlights->firstWhere('slug', 'almond-croissant')
-        ?? $highlights->firstWhere('category_slug', 'pastry-cake')
-        ?? $highlights->firstWhere('category_slug', 'coffee-series')
-        ?? $highlights->first();
-
-    $usedSlugs = array_filter([$heroPhoto['slug'] ?? null]);
-
-    $stripLeftPhoto = $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true) && in_array($i['category_slug'], ['coffee-series', 'milky-series'], true))
-        ?? $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true));
-    if ($stripLeftPhoto) {
-        $usedSlugs[] = $stripLeftPhoto['slug'];
-    }
-
-    $stripRightPhoto = $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true) && in_array($i['category_slug'], ['cake-series', 'donuts-series', 'snacks'], true))
-        ?? $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true));
-    if ($stripRightPhoto) {
-        $usedSlugs[] = $stripRightPhoto['slug'];
-    }
-
-    $ctaLeftPhoto = $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true) && in_array($i['category_slug'], ['coffee-series', 'milky-series', 'tea-series'], true))
-        ?? $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true))
-        ?? $heroPhoto;
-    if ($ctaLeftPhoto) {
-        $usedSlugs[] = $ctaLeftPhoto['slug'];
-    }
-
-    $ctaRightPhoto = $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true) && in_array($i['category_slug'], ['snacks', 'pastry-cake', 'cake-series'], true))
-        ?? $highlights->first(fn ($i) => ! in_array($i['slug'], $usedSlugs, true))
-        ?? $stripRightPhoto;
-
     $areas = [
         [
             'key' => 'indoor',
-            'code' => 'IN-01-04',
+            'code' => 'IN-01–04',
+            'capacity' => '2–4 Pax / Meja',
             'title' => 'Indoor AC',
-            'desc' => 'Ruang tenang ber-AC dekat bar dan jendela untuk kerja santai serta diskusi kecil.',
+            'tagline' => 'Tenang, sejuk, dekat aroma bar espresso.',
+            'desc' => 'Ruang ber-AC dengan pencahayaan hangat dan meja kayu lega untuk kerja fokus, baca buku, atau diskusi santai.',
+            'facilities' => ['Full AC', 'Wi-Fi Cepat', 'Stopkontak'],
             'image' => asset('images/areas/indoor-ac.jpg'),
-            'gradient' => 'from-[#3B261E] via-[#54151A] to-[#6B1D23]',
         ],
         [
             'key' => 'outdoor',
-            'code' => 'OUT-01-03',
+            'code' => 'OUT-01–03',
+            'capacity' => '2–6 Pax / Meja',
             'title' => 'Outdoor Teras',
-            'desc' => 'Teras terbuka teduh di bawah kanopi untuk obrolan sore bersama rekan.',
+            'tagline' => 'Teduh di bawah kanopi kayu untuk obrolan sore.',
+            'desc' => 'Teras terbuka dikelilingi tanaman tropis yang nyaman untuk nongkrong sore hingga malam bersama teman.',
+            'facilities' => ['Kanopi Teduh', 'Area Merokok', 'Suasana Terbuka'],
             'image' => asset('images/areas/outdoor-teras.jpg'),
-            'gradient' => 'from-[#5A4636] via-[#7A614B] to-[#C9B294]',
         ],
         [
             'key' => 'meeting',
-            'code' => 'MC-01 · 10 pax',
+            'code' => 'MC-01',
+            'capacity' => 'Hingga 10 Pax',
             'title' => 'Meeting Corner',
-            'desc' => 'Sudut rapat tim kapasitas hingga 10 orang dengan layar presentasi dan papan tulis.',
+            'tagline' => 'Sudut rapat tim yang produktif dan rapi.',
+            'desc' => 'Meja panjang ergonomis dilengkapi layar presentasi dan papan tulis untuk rapat proyek, evaluasi tim, atau kerja kelompok.',
+            'facilities' => ['Layar TV', 'Papan Tulis', 'Hingga 10 Orang'],
             'image' => asset('images/areas/meeting-corner.jpg'),
-            'gradient' => 'from-[#241A15] via-[#3A2820] to-[#6B1D23]',
         ],
         [
             'key' => 'vip',
-            'code' => 'MC-02 · 16 pax',
+            'code' => 'MC-02',
+            'capacity' => 'Hingga 16 Pax',
             'title' => 'Meeting Corner VIP',
-            'desc' => 'Ruang privat berpartisi kaca kapasitas 16 orang untuk workshop dan agenda komunitas.',
+            'tagline' => 'Privat berpartisi kaca untuk workshop & komunitas.',
+            'desc' => 'Ruang eksklusif dengan partisi kaca akustik untuk workshop, gathering organisasi, hingga presentasi klien.',
+            'facilities' => ['Partisi Kaca Privat', 'Kapasitas 16 Orang', 'Bisa Pre-Order Menu'],
             'image' => asset('images/areas/meeting-corner-vip.jpg'),
-            'gradient' => 'from-[#4A1217] via-[#6B1D23] to-[#241A15]',
         ],
     ];
 
-    // Build swipeable hero deck (max 8 items across categories, Almond Croissant first).
-    $deckMax = 8;
-    $deckItems = [];
-    $deckBuckets = [];
-    foreach ($highlights as $item) {
-        $catKey = $item['category_slug'] ?? 'menu';
-        $deckBuckets[$catKey][] = $item;
-    }
-
-    $almondCatKey = null;
-    foreach ($deckBuckets as $catKey => $itemsInCat) {
-        foreach ($itemsInCat as $idx => $entry) {
-            if (($entry['slug'] ?? '') === 'almond-croissant' || strcasecmp((string) ($entry['name'] ?? ''), 'Almond Croissant') === 0) {
-                $deckItems[] = $entry;
-                unset($deckBuckets[$catKey][$idx]);
-                $deckBuckets[$catKey] = array_values($deckBuckets[$catKey]);
-                $almondCatKey = $catKey;
-                break 2;
-            }
-        }
-    }
-
-    $deckPass = 0;
-    while (count($deckItems) < $deckMax) {
-        $addedInPass = false;
-        foreach ($deckBuckets as $catKey => &$itemsInCat) {
-            if ($deckPass === 0 && $almondCatKey !== null && $catKey === $almondCatKey) {
-                continue;
-            }
-            if (empty($itemsInCat)) {
-                continue;
-            }
-            $deckItems[] = array_shift($itemsInCat);
-            $addedInPass = true;
-            if (count($deckItems) >= $deckMax) {
-                break;
-            }
-        }
-        unset($itemsInCat);
-        if (! $addedInPass && $deckPass > 0) {
-            break;
-        }
-        $deckPass++;
-    }
+    $experienceSteps = [
+        [
+            'num' => '01',
+            'badge' => 'AI Barista',
+            'title' => 'Temukan racikan sesuai suasana hati',
+            'desc' => 'Ceritakan preferensi rasa, anggaran, atau pantangan susu Anda. AI Barista langsung menyaring menu yang stok bahannya tersedia hari ini.',
+            'ctaLabel' => 'Coba AI Barista',
+            'ctaUrl' => route('customer.menu-ai'),
+            'image' => $highlights->firstWhere('slug', 'butterscotch-latte-ice-hot')['url']
+                ?? $highlights->first()['url']
+                ?? asset('images/areas/indoor-ac.jpg'),
+            'captionTitle' => 'Kurasi Instan Berbasis Stok Aktif',
+            'captionSub' => 'Bebas bingung pilih menu · Bisa langsung dibawa ke sesi booking',
+        ],
+        [
+            'num' => '02',
+            'badge' => 'Tanpa Login · 10 Menit',
+            'title' => 'Kunci meja & ruang langsung lewat email',
+            'desc' => 'Pilih zona favorit dan jam kedatangan tanpa repot membuat akun. Kode booking serta tautan konfirmasi 10 menit dikirim langsung ke email aktif Anda.',
+            'ctaLabel' => 'Booking Tempat Sekarang',
+            'ctaUrl' => route('customer.booking'),
+            'image' => asset('images/areas/meeting-corner-vip.jpg'),
+            'captionTitle' => 'Konfirmasi Cepat via Email Aktif',
+            'captionSub' => 'Indoor AC · Outdoor Teras · Meeting Corner · VIP 16 Pax',
+        ],
+        [
+            'num' => '03',
+            'badge' => 'Respon 2×24 Jam',
+            'title' => 'Ajukan kolaborasi & acara komunitas',
+            'desc' => 'Buka peluang sponsorship, mitra pemasok, investor, atau open tenant. Proposal Anda ditinjau langsung oleh Pemilik dengan konfirmasi maksimal 2×24 jam.',
+            'ctaLabel' => 'Ajukan Kerja Sama',
+            'ctaUrl' => route('customer.partnership'),
+            'image' => asset('images/areas/outdoor-teras.jpg'),
+            'captionTitle' => 'Kemitraan & Acara di BRISE Jember',
+            'captionSub' => 'Sponsorship · Open Tenant · Mitra Pemasok · Investor',
+        ],
+    ];
 
     $highlightsJson = $highlights->values()->all();
 @endphp
 
 @section('content')
-{{-- 1. Opsi B: Full-Bleed Illustrated Hero (AI Barista + Scroll-Driven Latte Art Heart) --}}
-@include('customer.partials.barista-latte-scroll')
+{{-- GLOBAL AMBIENT LAYER: Flowing Cursor-Reactive Curved Silk-Wave Canvas Behind All Light Sections --}}
+<canvas id="brise-ambient-silk"
+        aria-hidden="true"
+        class="pointer-events-none fixed inset-0 w-full h-full z-0 opacity-95"></canvas>
 
-{{-- 2. Section #menu-pilihan (Real Supabase PostgreSQL Menu Catalog + Featured Photo Card Deck) --}}
+{{-- 1. HERO: Clean Zero-Click Barista Love Latte + Rotating Ring + Coffee Beans --}}
+@include('customer.partials.hero-showcase')
+
+{{-- 2. RUANG & SUASANA: Interactive 4-Panel Expanding Architectural Gallery + Scroll Watermark & Beans --}}
+<section id="ruang-area" class="relative z-10 scroll-mt-20 border-b border-[#241A15]/10 overflow-x-clip">
+    {{-- Giant Scroll-Drifting Editorial Serif Watermark --}}
+    <p aria-hidden="true"
+       data-scroll-drift="-95"
+       class="pointer-events-none select-none hidden md:block absolute top-6 left-1/2 -translate-x-1/2 font-serif italic font-semibold text-[9rem] lg:text-[13rem] leading-none tracking-tight text-[#241A15]/[0.042] whitespace-nowrap will-change-transform">
+        SUASANA
+    </p>
+
+    {{-- Scroll-Parallax Coffee Beans in Outer Desktop Margins --}}
+    <svg aria-hidden="true"
+         data-scroll-bean data-bean-y="-44" data-bean-x="14" data-bean-base-rot="-24" data-bean-spin="48"
+         viewBox="0 0 64 64"
+         class="pointer-events-none hidden xl:block absolute top-20 right-7 w-11 h-11 opacity-75 will-change-transform">
+        <g transform="translate(32, 32)">
+            <ellipse cx="0" cy="0" rx="16" ry="10.5" fill="#4F2C17" stroke="#241A15" stroke-width="2"/>
+            <path d="M-10 0 C-3 -5 3 5 10 0" fill="none" stroke="#C9B294" stroke-width="1.9" stroke-linecap="round"/>
+        </g>
+    </svg>
+    <svg aria-hidden="true"
+         data-scroll-bean data-bean-y="48" data-bean-x="-12" data-bean-base-rot="28" data-bean-spin="-44"
+         viewBox="0 0 64 64"
+         class="pointer-events-none hidden xl:block absolute bottom-14 left-6 w-9 h-9 opacity-65 will-change-transform">
+        <g transform="translate(32, 32)">
+            <ellipse cx="0" cy="0" rx="15" ry="10" fill="#5E341C" stroke="#241A15" stroke-width="2"/>
+            <path d="M-9 0 C-3 4.5 3 -4.5 9 0" fill="none" stroke="#C9B294" stroke-width="1.8" stroke-linecap="round"/>
+        </g>
+    </svg>
+
+    <div class="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 py-16 sm:py-20 space-y-10"
+         x-data="briseSpaceGallery({{ count($areas) }})">
+        <div data-brise-reveal class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div class="space-y-2 max-w-2xl">
+                <p class="font-mono text-xs tracking-[0.16em] uppercase text-burgundy font-semibold">Ruang &amp; Suasana</p>
+                <h2 class="font-serif text-3xl sm:text-5xl text-ink leading-[1.08]">
+                    Empat zona, <span data-scroll-drift="14" class="inline-block italic text-burgundy will-change-transform">satu kehangatan.</span>
+                </h2>
+                <p class="text-sm text-muted-mono leading-relaxed">
+                    Arahkan kursor atau pilih zona di bawah untuk melihat suasana, kapasitas, dan fasilitas tiap ruangan di BRISE Jember.
+                </p>
+            </div>
+            <a href="{{ route('customer.booking') }}"
+               class="group inline-flex items-center gap-2 min-h-11 px-5 rounded-full border border-[#241A15]/20 bg-ivory/95 hover:border-burgundy hover:text-burgundy text-xs font-semibold text-ink transition-colors self-start md:self-auto shrink-0">
+                <span>Cek Ketersediaan Jadwal</span>
+                <span class="transition-transform group-hover:translate-x-1" aria-hidden="true">&rarr;</span>
+            </a>
+        </div>
+
+        {{-- Desktop Expanding 4-Panel Accordion Gallery --}}
+        <div data-brise-reveal data-reveal-delay="80" class="hidden lg:flex gap-4 h-[470px]">
+            @foreach ($areas as $idx => $area)
+                <article @mouseenter="select({{ $idx }})"
+                         @click="select({{ $idx }})"
+                         tabindex="0"
+                         @keydown.enter.prevent="select({{ $idx }})"
+                         @keydown.space.prevent="select({{ $idx }})"
+                         :class="active === {{ $idx }} ? 'flex-[2.6] border-khaki shadow-xl' : 'flex-[0.85] border-[#241A15]/12 cursor-pointer'"
+                         class="relative rounded-3xl overflow-hidden border bg-[#241A15] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-burgundy">
+                    <img src="{{ $area['image'] }}"
+                         alt="{{ $area['title'] }} BRISE Jember"
+                         width="800"
+                         height="600"
+                         loading="lazy"
+                         :class="active === {{ $idx }} ? 'scale-105' : 'scale-100 brightness-80'"
+                         class="absolute inset-0 w-full h-full object-cover transition-all duration-700">
+
+                    <div :class="active === {{ $idx }} ? 'from-[#1B130F]/90 via-[#1B130F]/30 to-transparent' : 'from-[#1B130F]/85 via-[#1B130F]/40 to-[#1B130F]/20'"
+                         class="absolute inset-0 bg-gradient-to-t transition-opacity duration-500"></div>
+
+                    <div class="absolute top-5 left-5 right-5 flex items-center justify-between gap-2">
+                        <span class="px-3 py-1 rounded-full bg-[#FAF7F1]/95 text-ink font-mono text-xs font-semibold">
+                            {{ $area['code'] }}
+                        </span>
+                        <span x-show="active === {{ $idx }}"
+                              x-transition.opacity.duration.300ms
+                              class="px-3 py-1 rounded-full bg-[#241A15]/80 text-khaki border border-[#C9B294]/30 font-mono text-xs">
+                            {{ $area['capacity'] }}
+                        </span>
+                    </div>
+
+                    <div x-show="active !== {{ $idx }}"
+                         x-transition.opacity.duration.200ms
+                         class="absolute bottom-6 left-5 right-5 text-[#F6F1E7]">
+                        <p class="font-mono text-[11px] uppercase tracking-[0.14em] text-khaki">{{ $area['capacity'] }}</p>
+                        <h3 class="font-serif text-2xl font-semibold leading-tight mt-1">{{ $area['title'] }}</h3>
+                    </div>
+
+                    <div x-show="active === {{ $idx }}"
+                         x-transition:enter="transition ease-out duration-300 delay-100"
+                         x-transition:enter-start="opacity-0 translate-y-3"
+                         x-transition:enter-end="opacity-100 translate-y-0"
+                         class="absolute bottom-6 left-6 right-6 text-[#F6F1E7] space-y-3.5">
+                        <div>
+                            <p class="font-serif italic text-base text-khaki">{{ $area['tagline'] }}</p>
+                            <h3 class="font-serif text-3xl font-semibold leading-tight">{{ $area['title'] }}</h3>
+                            <p class="text-xs sm:text-sm text-[#F6F1E7]/85 mt-1.5 max-w-md leading-relaxed">
+                                {{ $area['desc'] }}
+                            </p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <div class="flex flex-wrap gap-1.5">
+                                @foreach ($area['facilities'] as $fac)
+                                    <span class="px-2.5 py-1 rounded-full bg-[#F6F1E7]/15 backdrop-blur-xs border border-[#F6F1E7]/20 text-xs text-[#F6F1E7]">
+                                        {{ $fac }}
+                                    </span>
+                                @endforeach
+                            </div>
+
+                            <a href="{{ route('customer.booking') }}"
+                               @click.stop
+                               class="inline-flex items-center gap-1.5 min-h-11 px-5 rounded-full bg-[#F6F1E7] hover:bg-khaki text-[#241A15] text-xs font-bold transition-colors shrink-0">
+                                <span>Booking Zona Ini</span>
+                                <span aria-hidden="true">&rarr;</span>
+                            </a>
+                        </div>
+                    </div>
+                </article>
+            @endforeach
+        </div>
+
+        {{-- Mobile / Tablet Horizontal Snap Carousel --}}
+        <div class="lg:hidden flex gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2 -mx-5 px-5 sm:-mx-8 sm:px-8">
+            @foreach ($areas as $area)
+                <article class="snap-center shrink-0 w-[85vw] sm:w-[360px] rounded-3xl overflow-hidden bg-ivory border border-[#241A15]/12 shadow-sm flex flex-col">
+                    <div class="relative aspect-[4/3] overflow-hidden bg-[#241A15]">
+                        <img src="{{ $area['image'] }}"
+                             alt="{{ $area['title'] }}"
+                             width="640"
+                             height="480"
+                             loading="lazy"
+                             class="w-full h-full object-cover">
+                        <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/65 via-transparent to-transparent"></div>
+                        <span class="absolute top-3.5 left-3.5 px-2.5 py-1 rounded-full bg-[#FAF7F1]/95 text-ink font-mono text-xs font-semibold">
+                            {{ $area['code'] }}
+                        </span>
+                        <span class="absolute bottom-3.5 left-3.5 text-xs font-mono text-khaki">
+                            {{ $area['capacity'] }}
+                        </span>
+                    </div>
+                    <div class="p-5 flex-1 flex flex-col justify-between gap-4">
+                        <div class="space-y-1.5">
+                            <h3 class="font-serif text-2xl font-semibold text-ink">{{ $area['title'] }}</h3>
+                            <p class="text-xs text-muted-mono leading-relaxed">{{ $area['desc'] }}</p>
+                            <div class="flex flex-wrap gap-1.5 pt-2">
+                                @foreach ($area['facilities'] as $fac)
+                                    <span class="px-2.5 py-0.5 rounded-full bg-sand text-ink text-xs font-medium">{{ $fac }}</span>
+                                @endforeach
+                            </div>
+                        </div>
+                        <a href="{{ route('customer.booking') }}"
+                           class="inline-flex items-center justify-center gap-1.5 min-h-11 px-4 rounded-xl bg-[#241A15] text-[#FAF7F1] hover:bg-burgundy text-xs font-semibold transition-colors">
+                            <span>Booking Zona Ini</span>
+                            <span aria-hidden="true">&rarr;</span>
+                        </a>
+                    </div>
+                </article>
+            @endforeach
+        </div>
+    </div>
+</section>
+
+{{-- 4. KURASI MENU PILIHAN: Unified Editorial Catalog + Scroll Watermark & Coffee Beans --}}
 <section id="menu-pilihan"
-         class="scroll-mt-24 border-t border-[#241A15]/10 overflow-x-clip"
+         class="relative z-10 scroll-mt-20 border-b border-[#241A15]/10 overflow-x-clip"
          x-data="{
              items: @js($highlightsJson),
              activeCategory: 'all',
              expanded: false,
              showCatalog: false,
+             priceQuery: '',
              lightbox: null,
              get filtered() {
                  if (this.activeCategory === 'all') return this.items;
                  return this.items.filter(item => item.category_slug === this.activeCategory);
              },
              get visible() {
-                 return this.expanded ? this.filtered : this.filtered.slice(0, 8);
+                 return this.expanded ? this.filtered : this.filtered.slice(0, 7);
              },
              selectCategory(slug) {
                  this.activeCategory = slug;
                  this.expanded = false;
-                 this.$nextTick(() => window.dispatchEvent(new CustomEvent('brise-menu-layout-change', { detail: { forceShow: true } })));
              }
          }"
-         x-effect="expanded; $nextTick(() => window.dispatchEvent(new CustomEvent('brise-menu-layout-change', { detail: { forceShow: true } })))"
          @keydown.escape.window="lightbox = null">
-    <div class="max-w-7xl mx-auto px-5 sm:px-8 py-14 sm:py-16 space-y-8">
-        {{-- Featured Swipeable Menu Deck (moved cleanly from Hero so first screen stays uncluttered) --}}
-        @if (count($deckItems) > 1 || ($heroPhoto && $heroPhoto['url']))
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center pb-8 border-b border-[#241A15]/10">
-                <div class="lg:col-span-5 space-y-4">
-                    <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-burgundy">Menu Pilihan</p>
-                    <h2 class="font-serif text-3xl sm:text-4xl text-ink leading-tight">
-                        Favorit <span class="italic text-burgundy">meja hari ini.</span>
-                    </h2>
-                    <p class="text-sm text-muted-mono leading-relaxed">
-                        Geser atau klik kartu foto untuk melihat kurasi minuman dan pastry paling dicari di BRISE Jember.
-                    </p>
-                    <a href="{{ route('customer.menu-ai') }}"
-                       class="inline-flex items-center min-h-11 px-5 rounded-full border border-burgundy/30 bg-ivory text-burgundy hover:bg-burgundy hover:text-[#FAF7F1] text-xs font-semibold transition-colors">
-                        Minta Rekomendasi Menu AI
-                    </a>
-                </div>
 
-                <div class="lg:col-span-7 flex items-center justify-center lg:justify-end">
-                    @if (count($deckItems) > 1)
-                        <div class="w-full max-w-xl"
-                             x-data="briseCardDeck(@js($deckItems))"
-                             @keydown.left.prevent="prev()"
-                             @keydown.right.prevent="next()">
-                            <div class="relative isolate aspect-[4/3] lg:aspect-[5/4] mx-2 mb-4 select-none"
-                                 @pointerenter="if ($event.pointerType === 'mouse') isHovered = true"
-                                 @pointerleave="isHovered = false">
-                                <img src="{{ $deckItems[0]['url'] }}"
-                                     alt="{{ $deckItems[0]['name'] }}"
-                                     width="640"
-                                     height="512"
-                                     fetchpriority="high"
-                                     class="absolute inset-0 w-full h-full object-cover rounded-2xl pointer-events-none">
+    {{-- Giant Scroll-Drifting Editorial Serif Watermark (Opposite Direction) --}}
+    <p aria-hidden="true"
+       data-scroll-drift="95"
+       class="pointer-events-none select-none hidden md:block absolute top-8 left-1/2 -translate-x-1/2 font-serif italic font-semibold text-[9rem] lg:text-[13rem] leading-none tracking-tight text-[#6B1D23]/[0.042] whitespace-nowrap will-change-transform">
+        KURASI
+    </p>
 
-                                <template x-for="card in visibleCards()" :key="card.key">
-                                    <div class="absolute inset-0 rounded-2xl overflow-hidden bg-[#241A15]"
-                                         :class="{
-                                             'z-30 shadow-xl ring-1 ring-[#241A15]/10 cursor-pointer': card.offset === 0,
-                                             'z-20 shadow-md border border-[#241A15]/10 pointer-events-none': card.offset === 1,
-                                             'z-10 border border-[#241A15]/10 pointer-events-none': card.offset === 2
-                                         }"
-                                         :role="card.offset === 0 ? 'button' : null"
-                                         :tabindex="card.offset === 0 ? 0 : null"
-                                         :aria-label="card.offset === 0 ? 'Lihat foto menu berikutnya: ' + card.item.name : null"
-                                         :style="cardStyle(card.offset)"
-                                         @click="card.offset === 0 && next()"
-                                         @keydown.enter.prevent="card.offset === 0 && next()"
-                                         @keydown.space.prevent="card.offset === 0 && next()">
-                                        <img :src="card.item.url"
-                                             :alt="card.item.name"
-                                             width="640"
-                                             height="512"
-                                             draggable="false"
-                                             class="w-full h-full object-cover select-none pointer-events-none">
+    {{-- Scroll-Parallax Coffee Beans in Outer Desktop Margins --}}
+    <svg aria-hidden="true"
+         data-scroll-bean data-bean-y="52" data-bean-x="16" data-bean-base-rot="18" data-bean-spin="-50"
+         viewBox="0 0 64 64"
+         class="pointer-events-none hidden xl:block absolute top-32 left-6 w-11 h-11 opacity-70 will-change-transform">
+        <g transform="translate(32, 32)">
+            <ellipse cx="0" cy="0" rx="16" ry="11" fill="#3B2112" stroke="#241A15" stroke-width="2"/>
+            <path d="M-10 0 C-3 -5 3 5 10 0" fill="none" stroke="#C9B294" stroke-width="1.9" stroke-linecap="round"/>
+        </g>
+    </svg>
+    <svg aria-hidden="true"
+         data-scroll-bean data-bean-y="-42" data-bean-x="-14" data-bean-base-rot="-32" data-bean-spin="56"
+         viewBox="0 0 76 76"
+         class="pointer-events-none hidden xl:block absolute bottom-24 right-6 w-13 h-13 opacity-70 will-change-transform">
+        <g transform="translate(26, 28) rotate(-18)">
+            <ellipse cx="0" cy="0" rx="12.5" ry="8.5" fill="#5E341C" stroke="#241A15" stroke-width="1.8"/>
+            <path d="M-8 0 C-2 -4 2 4 8 0" fill="none" stroke="#C9B294" stroke-width="1.5" stroke-linecap="round"/>
+        </g>
+        <g transform="translate(50, 50) rotate(26)">
+            <ellipse cx="0" cy="0" rx="10" ry="7" fill="#4F2C17" stroke="#241A15" stroke-width="1.8"/>
+            <path d="M-6 0 C-2 3 2 -3 6 0" fill="none" stroke="#C9B294" stroke-width="1.4" stroke-linecap="round"/>
+        </g>
+    </svg>
 
-                                        <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/85 via-[#1B130F]/30 to-transparent pointer-events-none"></div>
-
-                                        <div class="absolute top-4 right-4 inline-flex items-center px-3 py-1 rounded-full bg-[#FAF7F1]/95 text-ink font-mono text-[10px] tracking-[0.12em] tabular-nums pointer-events-none"
-                                             x-text="card.counter + ' / ' + total"></div>
-
-                                        <div class="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-3 text-[#F6F1E7] pointer-events-none">
-                                            <div>
-                                                <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-[#F6F1E7]/90"
-                                                   x-text="card.item.category"></p>
-                                                <p class="font-serif text-xl sm:text-2xl leading-tight"
-                                                   x-text="card.item.name"></p>
-                                            </div>
-                                            <span x-show="card.item.price"
-                                                  class="shrink-0 font-mono text-xs bg-[#1B130F]/80 border border-[#F6F1E7]/20 px-2.5 py-1 rounded-full tabular-nums"
-                                                  x-text="card.item.price"></span>
-                                        </div>
-                                    </div>
-                                </template>
-                            </div>
-
-                            <div class="flex items-center justify-center gap-3 pt-1">
-                                <button type="button"
-                                        @click="prev()"
-                                        :disabled="isAnimating"
-                                        aria-label="Menu sebelumnya"
-                                        class="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full border border-[#241A15]/15 bg-ivory text-ink hover:border-burgundy hover:text-burgundy disabled:opacity-50 transition-colors">
-                                    <span aria-hidden="true">&lsaquo;</span>
-                                </button>
-                                <button type="button"
-                                        @click="next()"
-                                        :disabled="isAnimating"
-                                        class="min-h-11 inline-flex items-center gap-2 px-4 rounded-full border border-[#241A15]/15 bg-ivory text-muted-mono hover:border-burgundy hover:text-burgundy disabled:opacity-50 transition-colors">
-                                    <span class="font-mono text-[10px] tracking-[0.14em] uppercase">Lihat Menu Berikutnya</span>
-                                </button>
-                            </div>
-                        </div>
-                    @elseif ($heroPhoto && $heroPhoto['url'])
-                        <div class="w-full max-w-xl">
-                            <div class="relative rounded-2xl overflow-hidden bg-[#241A15] aspect-[4/3] lg:aspect-[5/4] shadow-xl">
-                                <img src="{{ $heroPhoto['url'] }}"
-                                     alt="{{ $heroPhoto['name'] }}"
-                                     width="640"
-                                     height="512"
-                                     fetchpriority="high"
-                                     class="w-full h-full object-cover">
-                                <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/85 via-[#1B130F]/30 to-transparent"></div>
-                                <div class="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-3 text-[#F6F1E7]">
-                                    <div>
-                                        <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-[#F6F1E7]/90">{{ $heroPhoto['category'] }}</p>
-                                        <p class="font-serif text-xl sm:text-2xl leading-tight">{{ $heroPhoto['name'] }}</p>
-                                    </div>
-                                    <span class="shrink-0 font-mono text-xs bg-[#1B130F]/80 border border-[#F6F1E7]/20 px-2.5 py-1 rounded-full tabular-nums">
-                                        {{ $heroPhoto['price'] }}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    @endif
-                </div>
+    <div class="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 py-16 sm:py-20 space-y-8">
+        <div data-brise-reveal class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div class="space-y-2 max-w-2xl">
+                <p class="font-mono text-xs tracking-[0.16em] uppercase text-burgundy font-semibold">Kurasi Menu BRISE</p>
+                <h2 class="font-serif text-3xl sm:text-5xl text-ink leading-[1.08]">
+                    Favorit <span data-scroll-drift="-14" class="inline-block italic text-burgundy will-change-transform">meja hari ini.</span>
+                </h2>
+                <p class="text-sm text-muted-mono leading-relaxed">
+                    Klik kartu menu untuk melihat detail rasa, atau langsung tanyakan pasangan terbaiknya ke AI Barista.
+                </p>
             </div>
-        @else
-            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div>
-                    <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-burgundy mb-1.5">Menu Pilihan</p>
-                    <h2 class="font-serif text-3xl sm:text-4xl text-ink leading-tight">
-                        Favorit <span class="italic text-burgundy">meja hari ini.</span>
-                    </h2>
-                </div>
-                <a href="{{ route('customer.menu-ai') }}"
-                   class="inline-flex items-center min-h-11 px-5 rounded-full border border-burgundy/30 bg-ivory text-burgundy hover:bg-burgundy hover:text-[#FAF7F1] text-xs font-semibold transition-colors self-start sm:self-auto">
-                    Minta Rekomendasi Menu AI
-                </a>
-            </div>
-        @endif
+            <a href="{{ route('customer.menu-ai') }}"
+               class="inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded-full bg-burgundy text-[#FAF7F1] hover:bg-burgundy-dark text-xs font-semibold transition-colors self-start md:self-auto shrink-0">
+                <span>Minta Rekomendasi AI Barista</span>
+                <span aria-hidden="true">&rarr;</span>
+            </a>
+        </div>
 
         @if ($highlights->isEmpty())
-            <div class="bg-[#FAF7F1] border border-[#241A15]/10 rounded-2xl p-8 text-center space-y-3">
-                <p class="text-sm font-medium text-ink">Foto katalog menu sedang diperbarui.</p>
+            <div class="bg-[#FAF7F1] border border-[#241A15]/10 rounded-2xl p-8 text-center space-y-2">
+                <p class="text-sm font-semibold text-ink">Foto katalog menu sedang diperbarui.</p>
                 <p class="text-xs text-muted-mono">Buka daftar harga lengkap di bawah atau tanya langsung kepada AI Barista BRISE.</p>
             </div>
         @else
@@ -293,8 +350,8 @@
                         role="tab"
                         :aria-selected="activeCategory === 'all'"
                         @click="selectCategory('all')"
-                        :class="activeCategory === 'all' ? 'bg-burgundy text-[#FAF7F1] border-burgundy' : 'bg-ivory text-ink border-[#241A15]/14 hover:border-burgundy/50'"
-                        class="shrink-0 min-h-11 px-4 rounded-full border text-xs font-medium tracking-wide transition-colors">
+                        :class="activeCategory === 'all' ? 'bg-burgundy text-[#FAF7F1] border-burgundy shadow-xs' : 'bg-ivory/95 text-ink border-[#241A15]/14 hover:border-burgundy/50'"
+                        class="shrink-0 min-h-11 px-4 rounded-full border text-xs font-semibold tracking-wide transition-colors">
                     Semua ({{ $highlights->count() }})
                 </button>
                 @foreach ($highlightCategories as $cat)
@@ -302,36 +359,61 @@
                             role="tab"
                             :aria-selected="activeCategory === @js($cat['slug'])"
                             @click="selectCategory(@js($cat['slug']))"
-                            :class="activeCategory === @js($cat['slug']) ? 'bg-burgundy text-[#FAF7F1] border-burgundy' : 'bg-ivory text-ink border-[#241A15]/14 hover:border-burgundy/50'"
-                            class="shrink-0 min-h-11 px-4 rounded-full border text-xs font-medium tracking-wide transition-colors">
+                            :class="activeCategory === @js($cat['slug']) ? 'bg-burgundy text-[#FAF7F1] border-burgundy shadow-xs' : 'bg-ivory/95 text-ink border-[#241A15]/14 hover:border-burgundy/50'"
+                            class="shrink-0 min-h-11 px-4 rounded-full border text-xs font-semibold tracking-wide transition-colors">
                         {{ $cat['label'] }}
                     </button>
                 @endforeach
             </div>
 
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5"
-                 x-data="briseMenuSplitScroll()"
-                 x-init="init()">
+            <div data-brise-reveal class="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
                 <template x-for="(item, idx) in visible" :key="item.slug">
-                    <article data-split-card
-                             :data-idx="idx"
-                             class="group will-change-transform rounded-2xl overflow-hidden bg-ivory border border-[#241A15]/10 shadow-xs hover:border-khaki transition-colors flex flex-col">
+                    <article :class="(idx === 0 && activeCategory === 'all') ? 'col-span-2 lg:row-span-1' : ''"
+                             class="group rounded-2xl overflow-hidden bg-ivory/95 border border-[#241A15]/10 shadow-xs hover:shadow-md hover:border-khaki transition-all duration-300 flex flex-col">
                         <button type="button"
                                 @click="lightbox = item"
-                                :aria-label="'Lihat foto besar ' + item.name"
-                                class="relative aspect-square w-full overflow-hidden bg-sand/50 block text-left">
+                                :aria-label="'Lihat detail menu ' + item.name"
+                                :class="(idx === 0 && activeCategory === 'all') ? 'aspect-[16/10] sm:aspect-[16/9]' : 'aspect-square'"
+                                class="relative w-full overflow-hidden bg-sand/50 block text-left">
                             <img :src="item.url"
                                  :alt="item.name"
-                                 width="400"
-                                 height="400"
+                                 width="480"
+                                 height="480"
                                  loading="lazy"
-                                 class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">
-                            <span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-[#FAF7F1]/95 text-[10px] font-mono tracking-wide text-ink"
+                                 class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                            <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/45 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+                            <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-[#FAF7F1]/95 text-xs font-mono text-ink shadow-2xs"
                                   x-text="item.category"></span>
+                            <template x-if="idx === 0 && activeCategory === 'all'">
+                                <span class="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-burgundy text-[#FAF7F1] text-xs font-semibold">
+                                    Signature Pilihan
+                                </span>
+                            </template>
                         </button>
-                        <div class="p-3.5 sm:p-4 flex flex-col justify-between flex-1 gap-1.5">
-                            <h3 class="font-medium text-sm text-ink leading-snug line-clamp-2" x-text="item.name"></h3>
-                            <p class="font-mono text-xs font-semibold text-burgundy tabular-nums" x-text="item.price"></p>
+                        <div class="p-4 flex flex-col justify-between flex-1 gap-2">
+                            <div class="space-y-1">
+                                <div class="flex items-start justify-between gap-2">
+                                    <h3 class="font-serif text-lg sm:text-xl font-semibold text-ink leading-snug line-clamp-2" x-text="item.name"></h3>
+                                    <p class="font-mono text-xs sm:text-sm font-bold text-burgundy tabular-nums shrink-0 pt-0.5" x-text="item.price"></p>
+                                </div>
+                                <p x-show="item.description && (idx === 0 && activeCategory === 'all')"
+                                   class="text-xs text-muted-mono line-clamp-2 leading-relaxed"
+                                   x-text="item.description"></p>
+                            </div>
+
+                            <div class="flex items-center justify-between gap-2 pt-1">
+                                <div class="flex flex-wrap gap-1">
+                                    <template x-for="tag in (item.taste_tags || []).slice(0, 2)" :key="tag">
+                                        <span class="px-2 py-0.5 rounded-md bg-[#FAF7F1] border border-[#241A15]/10 text-[11px] text-muted-mono capitalize"
+                                              x-text="String(tag).replaceAll('_', ' ')"></span>
+                                    </template>
+                                </div>
+                                <button type="button"
+                                        @click="lightbox = item"
+                                        class="text-xs font-semibold text-burgundy hover:underline shrink-0">
+                                    Detail
+                                </button>
+                            </div>
                         </div>
                     </article>
                 </template>
@@ -339,32 +421,42 @@
         @endif
 
         <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <template x-if="filtered.length > 8">
+            <template x-if="filtered.length > 7">
                 <button type="button"
                         @click="expanded = !expanded"
-                        class="min-h-11 inline-flex items-center gap-2 px-5 rounded-full border border-[#241A15]/25 bg-ivory text-ink hover:border-burgundy hover:text-burgundy text-xs font-semibold tracking-wide transition-colors">
-                    <span x-text="expanded ? 'Tampilkan Lebih Sedikit' : 'Lihat Semua Foto (' + filtered.length + ')'"></span>
+                        class="min-h-11 inline-flex items-center gap-2 px-5 rounded-full border border-[#241A15]/25 bg-ivory/95 text-ink hover:border-burgundy hover:text-burgundy text-xs font-semibold tracking-wide transition-colors">
+                    <span x-text="expanded ? 'Tampilkan Lebih Ringkas' : 'Lihat Semua Foto (' + filtered.length + ')'"></span>
                 </button>
             </template>
 
             <button type="button"
                     @click="showCatalog = !showCatalog"
                     :aria-expanded="showCatalog"
-                    class="min-h-11 inline-flex items-center gap-2 px-5 rounded-full border border-[#241A15]/18 bg-ivory text-ink hover:border-burgundy text-xs font-semibold tracking-wide transition-colors">
+                    class="min-h-11 inline-flex items-center gap-2 px-5 rounded-full border border-[#241A15]/18 bg-ivory/95 text-ink hover:border-burgundy text-xs font-semibold tracking-wide transition-colors">
                 <span x-text="showCatalog ? 'Tutup Daftar Harga' : 'Lihat Daftar Harga Lengkap'"></span>
             </button>
         </div>
 
-        <div x-show="showCatalog" x-cloak x-transition class="pt-4 border-t border-[#241A15]/10">
+        <div x-show="showCatalog" x-cloak x-transition class="pt-6 border-t border-[#241A15]/10 space-y-5">
+            <div class="max-w-md mx-auto">
+                <label for="catalog-search" class="sr-only">Cari nama menu di daftar harga</label>
+                <input id="catalog-search"
+                       type="search"
+                       x-model="priceQuery"
+                       placeholder="Cari nama kopi, teh, atau camilan..."
+                       class="w-full min-h-11 rounded-full border border-[#241A15]/18 bg-ivory px-4 text-sm text-ink placeholder:text-muted-mono/70">
+            </div>
+
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                 @foreach ($catalog as $group)
-                    <div class="bg-ivory rounded-2xl p-5 border border-[#241A15]/10 space-y-3">
+                    <div class="bg-ivory/95 rounded-2xl p-5 border border-[#241A15]/10 space-y-3">
                         <h3 class="font-serif text-lg font-semibold text-ink border-b border-[#241A15]/10 pb-2">
                             {{ $group['category'] }}
                         </h3>
                         <ul class="space-y-1.5">
                             @foreach ($group['items'] as $entry)
-                                <li class="flex items-baseline justify-between gap-2 text-xs">
+                                <li x-show="!priceQuery.trim() || @js(mb_strtolower($entry['name'])).includes(priceQuery.trim().toLowerCase())"
+                                    class="flex items-baseline justify-between gap-2 text-xs">
                                     <span class="text-ink/85 leading-snug">{{ $entry['name'] }}</span>
                                     <span class="font-mono text-burgundy font-medium shrink-0 tabular-nums">{{ $entry['price'] }}</span>
                                 </li>
@@ -376,498 +468,214 @@
         </div>
     </div>
 
-    {{-- Lightbox Modal --}}
+    {{-- Upgraded Lightbox Modal --}}
     <div x-show="lightbox !== null"
          x-cloak
          x-transition.opacity
          @click.self="lightbox = null"
          role="dialog"
          aria-modal="true"
-         aria-label="Pratinjau foto menu"
+         aria-label="Detail menu pilihan"
          class="fixed inset-0 z-50 bg-[#1B130F]/75 backdrop-blur-xs p-4 sm:p-8 flex items-center justify-center">
         <div x-show="lightbox !== null"
              x-transition
-             class="relative max-w-lg w-full bg-ivory rounded-2xl overflow-hidden shadow-xl border border-[#241A15]/15">
+             class="relative max-w-lg w-full bg-ivory rounded-3xl overflow-hidden shadow-2xl border border-[#241A15]/15">
             <button type="button"
                     @click="lightbox = null"
-                    aria-label="Tutup pratinjau menu"
-                    class="absolute top-3 right-3 z-10 min-h-11 min-w-11 rounded-full bg-[#1B130F]/80 text-[#FAF7F1] hover:bg-burgundy flex items-center justify-center transition-colors">
+                    aria-label="Tutup detail menu"
+                    class="absolute top-3.5 right-3.5 z-10 min-h-11 min-w-11 rounded-full bg-[#1B130F]/80 text-[#FAF7F1] hover:bg-burgundy flex items-center justify-center transition-colors">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12M18 6L6 18"/>
                 </svg>
             </button>
-            <div class="aspect-square bg-sand/50 overflow-hidden">
+            <div class="aspect-[4/3] bg-sand/50 overflow-hidden">
                 <img :src="lightbox?.url" :alt="lightbox?.name" class="w-full h-full object-cover">
             </div>
-            <div class="p-5 flex items-center justify-between gap-4">
-                <div>
-                    <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-muted-mono" x-text="lightbox?.category"></p>
-                    <h3 class="font-serif text-2xl font-semibold text-ink leading-tight" x-text="lightbox?.name"></h3>
-                    <p class="text-xs text-muted-mono mt-1" x-text="lightbox?.description"></p>
+            <div class="p-6 space-y-4">
+                <div class="flex items-start justify-between gap-4">
+                    <div>
+                        <p class="font-mono text-xs tracking-[0.12em] uppercase text-burgundy font-semibold" x-text="lightbox?.category"></p>
+                        <h3 class="font-serif text-2xl sm:text-3xl font-semibold text-ink leading-tight mt-0.5" x-text="lightbox?.name"></h3>
+                    </div>
+                    <p class="font-mono text-base font-bold text-burgundy shrink-0 tabular-nums" x-text="lightbox?.price"></p>
                 </div>
-                <p class="font-mono text-sm font-semibold text-burgundy shrink-0 tabular-nums" x-text="lightbox?.price"></p>
+
+                <p x-show="lightbox?.description" class="text-sm text-muted-mono leading-relaxed" x-text="lightbox?.description"></p>
+
+                <div class="flex flex-wrap gap-1.5" x-show="(lightbox?.taste_tags || []).length > 0">
+                    <template x-for="tag in (lightbox?.taste_tags || [])" :key="tag">
+                        <span class="px-2.5 py-1 rounded-full bg-sand text-ink text-xs font-medium capitalize"
+                              x-text="String(tag).replaceAll('_', ' ')"></span>
+                    </template>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-[#241A15]/10">
+                    <a :href="'{{ route('customer.menu-ai') }}?q=' + encodeURIComponent('Ceritakan tentang ' + (lightbox?.name || '') + ' dan pasangan camilannya')"
+                       class="flex-1 min-h-11 inline-flex items-center justify-center px-4 rounded-xl bg-burgundy hover:bg-burgundy-dark text-[#FAF7F1] text-xs font-semibold transition-colors">
+                        Tanya AI Barista
+                    </a>
+                    <a :href="'{{ route('customer.booking') }}?menus=' + encodeURIComponent(lightbox?.sku || '')"
+                       class="flex-1 min-h-11 inline-flex items-center justify-center px-4 rounded-xl border border-[#241A15]/20 bg-[#FAF7F1] hover:bg-sand text-ink text-xs font-semibold transition-colors">
+                        Sertakan di Booking
+                    </a>
+                </div>
             </div>
         </div>
     </div>
 </section>
 
-{{-- 3. Section #ruang-area --}}
-<section id="ruang-area" class="scroll-mt-24 border-t border-[#241A15]/10">
-    <div class="max-w-7xl mx-auto px-5 sm:px-8 py-14 sm:py-16 space-y-8">
-        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div>
-                <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-burgundy mb-1.5">Ruang &amp; Area</p>
-                <h2 class="font-serif text-3xl sm:text-4xl text-ink leading-tight">
-                    Empat zona, <span class="italic text-burgundy">satu suasana.</span>
-                </h2>
-            </div>
-            <a href="{{ route('customer.booking') }}" class="min-h-11 inline-flex items-center text-xs font-semibold text-burgundy hover:underline">
-                Cek ketersediaan ruangan
-            </a>
-        </div>
+{{-- 5. CARA NIKMATI BRISE: Editorial 3-Step Interactive Experience + Scroll Watermark & Beans --}}
+<section class="relative z-10 border-b border-[#241A15]/10 overflow-x-clip">
+    <p aria-hidden="true"
+       data-scroll-drift="-85"
+       class="pointer-events-none select-none hidden md:block absolute top-4 left-1/2 -translate-x-1/2 font-serif italic font-semibold text-[9rem] lg:text-[12.5rem] leading-none tracking-tight text-[#241A15]/[0.04] whitespace-nowrap will-change-transform">
+        RITUAL
+    </p>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5"
-             x-data="briseAreaStagger()"
-             x-init="init()">
-            @foreach ($areas as $index => $area)
-                <article data-area-card
-                         data-idx="{{ $index }}"
-                         class="group will-change-transform rounded-2xl overflow-hidden bg-ivory border border-[#241A15]/10 shadow-xs hover:border-khaki flex flex-col">
-                    <div class="relative aspect-[4/3] overflow-hidden bg-gradient-to-br {{ $area['gradient'] }} flex items-end p-4">
-                        <img src="{{ $area['image'] }}"
-                             alt="{{ $area['title'] }}"
+    <svg aria-hidden="true"
+         data-scroll-bean data-bean-y="-40" data-bean-x="-12" data-bean-base-rot="22" data-bean-spin="46"
+         viewBox="0 0 64 64"
+         class="pointer-events-none hidden xl:block absolute top-24 right-7 w-10 h-10 opacity-70 will-change-transform">
+        <g transform="translate(32, 32)">
+            <ellipse cx="0" cy="0" rx="15" ry="10" fill="#4F2C17" stroke="#241A15" stroke-width="2"/>
+            <path d="M-9 0 C-3 -4.5 3 4.5 9 0" fill="none" stroke="#C9B294" stroke-width="1.8" stroke-linecap="round"/>
+        </g>
+    </svg>
+    <svg aria-hidden="true"
+         data-scroll-bean data-bean-y="44" data-bean-x="14" data-bean-base-rot="-28" data-bean-spin="-48"
+         viewBox="0 0 64 64"
+         class="pointer-events-none hidden xl:block absolute bottom-16 left-6 w-11 h-11 opacity-65 will-change-transform">
+        <g transform="translate(32, 32)">
+            <ellipse cx="0" cy="0" rx="16" ry="11" fill="#5E341C" stroke="#241A15" stroke-width="2"/>
+            <path d="M-10 0 C-3 5 3 -5 10 0" fill="none" stroke="#C9B294" stroke-width="1.8" stroke-linecap="round"/>
+        </g>
+    </svg>
+
+    <div class="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 py-16 sm:py-20"
+         x-data="{ activeStep: 0 }">
+        <div data-brise-reveal class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
+            <div class="lg:col-span-7 bg-burgundy-tile text-[#F6F1E7] rounded-3xl p-6 sm:p-9 border border-[#241A15]/12 flex flex-col justify-between gap-6">
+                <div class="space-y-2">
+                    <p class="font-mono text-xs tracking-[0.16em] uppercase text-khaki">Pengalaman Tanpa Repot</p>
+                    <h2 class="font-serif text-3xl sm:text-4xl leading-tight">
+                        Dari pilihan kopi hingga <span class="italic text-khaki">meja siap pakai.</span>
+                    </h2>
+                </div>
+
+                <div class="divide-y divide-[#F6F1E7]/15">
+                    @foreach ($experienceSteps as $sIdx => $step)
+                        <div @click="activeStep = {{ $sIdx }}"
+                             @mouseenter="activeStep = {{ $sIdx }}"
+                             role="button"
+                             tabindex="0"
+                             @keydown.enter.prevent="activeStep = {{ $sIdx }}"
+                             :class="activeStep === {{ $sIdx }} ? 'bg-[#1B130F]/35 -mx-3 px-3 rounded-2xl border-transparent' : 'opacity-80 hover:opacity-100'"
+                             class="py-4 transition-all duration-200 cursor-pointer">
+                            <div class="flex items-start gap-4">
+                                <span class="font-serif text-3xl font-semibold leading-none shrink-0 transition-colors"
+                                      :class="activeStep === {{ $sIdx }} ? 'text-khaki' : 'text-[#F6F1E7]/45'">
+                                    {{ $step['num'] }}
+                                </span>
+                                <div class="space-y-1.5 flex-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <h3 class="font-semibold text-base text-[#F6F1E7]">{{ $step['title'] }}</h3>
+                                        <span class="px-2.5 py-0.5 rounded-full bg-[#F6F1E7]/15 font-mono text-[11px] text-khaki">
+                                            {{ $step['badge'] }}
+                                        </span>
+                                    </div>
+                                    <p class="text-xs sm:text-sm text-[#F6F1E7]/85 leading-relaxed">
+                                        {{ $step['desc'] }}
+                                    </p>
+                                    <div x-show="activeStep === {{ $sIdx }}" class="pt-1.5">
+                                        <a href="{{ $step['ctaUrl'] }}"
+                                           @click.stop
+                                           class="inline-flex items-center gap-1.5 text-xs font-bold text-khaki hover:text-[#F6F1E7] transition-colors">
+                                            <span>{{ $step['ctaLabel'] }}</span>
+                                            <span aria-hidden="true">&rarr;</span>
+                                        </a>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+
+            <div class="lg:col-span-5 relative min-h-[320px] sm:min-h-[420px] rounded-3xl overflow-hidden bg-[#241A15] border border-[#241A15]/12 shadow-lg">
+                @foreach ($experienceSteps as $sIdx => $step)
+                    <div x-show="activeStep === {{ $sIdx }}"
+                         x-transition:enter="transition ease-out duration-400"
+                         x-transition:enter-start="opacity-0 scale-105"
+                         x-transition:enter-end="opacity-100 scale-100"
+                         x-transition:leave="transition ease-in duration-200"
+                         x-transition:leave-start="opacity-100"
+                         x-transition:leave-end="opacity-0"
+                         class="absolute inset-0">
+                        <img src="{{ $step['image'] }}"
+                             alt="{{ $step['captionTitle'] }}"
                              width="640"
-                             height="480"
+                             height="720"
                              loading="lazy"
-                             class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
-                        <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/55 via-transparent to-transparent pointer-events-none"></div>
-                        <span class="relative z-10 px-2.5 py-1 rounded-full bg-[#FAF7F1]/95 text-ink font-mono text-[10px] tracking-[0.1em] uppercase">
-                            {{ $area['code'] }}
-                        </span>
-                    </div>
-                    <div class="p-4 space-y-1.5 flex-1">
-                        <h3 class="font-serif text-xl font-semibold text-ink">{{ $area['title'] }}</h3>
-                        <p class="text-xs text-muted-mono leading-relaxed">{{ $area['desc'] }}</p>
-                    </div>
-                </article>
-            @endforeach
-        </div>
-    </div>
-</section>
-
-{{-- 4. Section 3-Panel Burgundy Tile Strip --}}
-<section class="border-t border-[#241A15]/10">
-    <div class="max-w-7xl mx-auto px-5 sm:px-8 py-14 sm:py-16">
-        <div class="grid grid-cols-1 md:grid-cols-3 rounded-2xl overflow-hidden border border-[#241A15]/10">
-            <div class="relative min-h-[220px] md:min-h-[300px] bg-sand/50">
-                @if ($stripLeftPhoto && $stripLeftPhoto['url'])
-                    <img src="{{ $stripLeftPhoto['url'] }}"
-                         alt="{{ $stripLeftPhoto['name'] }}"
-                         width="480"
-                         height="360"
-                         loading="lazy"
-                         class="w-full h-full object-cover">
-                    <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/65 via-transparent to-transparent"></div>
-                    <span class="absolute bottom-3 left-4 font-mono text-[10px] tracking-[0.12em] uppercase text-[#F6F1E7]">
-                        {{ $stripLeftPhoto['name'] }}
-                    </span>
-                @endif
-            </div>
-
-            <div class="bg-burgundy-tile text-[#F6F1E7] p-7 sm:p-8 flex flex-col justify-center space-y-5">
-                <p class="font-mono text-[10px] tracking-[0.16em] uppercase text-khaki">Alur Booking &amp; Kerja Sama</p>
-                <div class="space-y-4">
-                    <div class="flex items-start gap-3">
-                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">Tanpa Login</span>
-                        <div>
-                            <p class="font-semibold text-sm">Isi Form &amp; Email Aktif</p>
-                            <p class="text-xs text-[#F6F1E7]/85">Cukup masukkan email aktif Anda tanpa perlu membuat akun.</p>
+                             class="w-full h-full object-cover">
+                        <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/90 via-[#1B130F]/25 to-transparent"></div>
+                        <div class="absolute bottom-6 left-6 right-6 text-[#F6F1E7] space-y-1.5">
+                            <span class="inline-block px-3 py-1 rounded-full bg-burgundy text-[#FAF7F1] font-mono text-xs font-semibold">
+                                Langkah {{ $step['num'] }}
+                            </span>
+                            <p class="font-serif text-2xl font-semibold leading-tight">{{ $step['captionTitle'] }}</p>
+                            <p class="text-xs text-[#F6F1E7]/80">{{ $step['captionSub'] }}</p>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3 border-t border-[#F6F1E7]/15 pt-3.5">
-                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">10 Menit</span>
-                        <div>
-                            <p class="font-semibold text-sm">Konfirmasi Booking via Email</p>
-                            <p class="text-xs text-[#F6F1E7]/85">Ruangan tersedia langsung dicatat AI Agentic; konfirmasi melalui email dalam 10 menit.</p>
-                        </div>
-                    </div>
-                    <div class="flex items-start gap-3 border-t border-[#F6F1E7]/15 pt-3.5">
-                        <span class="font-mono text-[11px] bg-[#F6F1E7]/15 px-2 py-0.5 rounded shrink-0 mt-0.5">2x24 Jam</span>
-                        <div>
-                            <p class="font-semibold text-sm">Kerja Sama Disetujui Pemilik</p>
-                            <p class="text-xs text-[#F6F1E7]/85">Email konfirmasi 2x24 jam dikirim otomatis setelah proposal disetujui Pemilik.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="relative min-h-[220px] md:min-h-[300px] bg-sand/50">
-                @if ($stripRightPhoto && $stripRightPhoto['url'])
-                    <img src="{{ $stripRightPhoto['url'] }}"
-                         alt="{{ $stripRightPhoto['name'] }}"
-                         width="480"
-                         height="360"
-                         loading="lazy"
-                         class="w-full h-full object-cover">
-                    <div class="absolute inset-0 bg-gradient-to-t from-[#1B130F]/65 via-transparent to-transparent"></div>
-                    <span class="absolute bottom-3 left-4 font-mono text-[10px] tracking-[0.12em] uppercase text-[#F6F1E7]">
-                        {{ $stripRightPhoto['name'] }}
-                    </span>
-                @endif
+                @endforeach
             </div>
         </div>
     </div>
 </section>
 
-{{-- 5. Banner Split 50/50 Dark --}}
-<section class="grid grid-cols-1 md:grid-cols-2">
+{{-- 6. DUAL EDITORIAL SPLIT 50/50 CTA BANNER (Solid Dark Layer Above Ambient Canvas) --}}
+<section class="relative z-10 grid grid-cols-1 md:grid-cols-2 bg-[#1B130F]">
     <a href="{{ route('customer.booking') }}"
-       class="group relative min-h-[240px] sm:min-h-[280px] overflow-hidden flex items-center justify-center p-8 text-center">
-        @if ($ctaLeftPhoto && $ctaLeftPhoto['url'])
-            <img src="{{ $ctaLeftPhoto['url'] }}"
-                 alt="Booking Tempat BRISE"
-                 width="720"
-                 height="400"
-                 loading="lazy"
-                 class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
-        @endif
-        <div class="absolute inset-0 bg-[#1B130F]/70 group-hover:bg-burgundy/80 transition-colors duration-300"></div>
-        <div class="relative z-10 space-y-2 text-[#F6F1E7]">
-            <p class="font-mono text-[10px] tracking-[0.18em] uppercase text-khaki">Booking Ruangan</p>
-            <h2 class="font-serif text-3xl sm:text-4xl">Kunci Meja &amp; Ruangan</h2>
-            <p class="text-xs text-[#F6F1E7]/85 pt-1">Pilih area, jam, dan menu pendamping</p>
+       class="group relative min-h-[290px] sm:min-h-[340px] overflow-hidden flex items-center justify-center p-8 sm:p-12 text-center">
+        <img src="{{ asset('images/areas/meeting-corner.jpg') }}"
+             alt="Booking Ruangan BRISE Coffee & Eatery"
+             width="800"
+             height="520"
+             loading="lazy"
+             class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700">
+        <div class="absolute inset-0 bg-[#1B130F]/72 group-hover:bg-burgundy/82 transition-colors duration-300"></div>
+        <div class="relative z-10 space-y-3 text-[#F6F1E7] max-w-md">
+            <p class="font-mono text-xs tracking-[0.18em] uppercase text-khaki">Booking Ruangan</p>
+            <h2 class="font-serif text-3xl sm:text-4xl leading-tight">Kunci Meja &amp; Ruangan Favorit</h2>
+            <p class="text-xs sm:text-sm text-[#F6F1E7]/85">Pilih area, jam kedatangan, dan menu pendamping dalam hitungan menit.</p>
+            <div class="pt-2">
+                <span class="inline-flex items-center gap-2 min-h-11 px-6 rounded-full bg-[#F6F1E7] text-[#241A15] group-hover:bg-khaki text-xs font-bold transition-colors">
+                    <span>Booking Sekarang</span>
+                    <span class="transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true">&rarr;</span>
+                </span>
+            </div>
         </div>
     </a>
 
     <a href="{{ route('customer.partnership') }}"
-       class="group relative min-h-[240px] sm:min-h-[280px] overflow-hidden flex items-center justify-center p-8 text-center border-t md:border-t-0 md:border-l border-[#F6F1E7]/15">
-        @if ($ctaRightPhoto && $ctaRightPhoto['url'])
-            <img src="{{ $ctaRightPhoto['url'] }}"
-                 alt="Kerja Sama Bisnis BRISE"
-                 width="720"
-                 height="400"
-                 loading="lazy"
-                 class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
-        @endif
+       class="group relative min-h-[290px] sm:min-h-[340px] overflow-hidden flex items-center justify-center p-8 sm:p-12 text-center border-t md:border-t-0 md:border-l border-[#F6F1E7]/15">
+        <img src="{{ asset('images/areas/outdoor-teras.jpg') }}"
+             alt="Kerja Sama Bisnis BRISE Coffee & Eatery"
+             width="800"
+             height="520"
+             loading="lazy"
+             class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700">
         <div class="absolute inset-0 bg-[#1B130F]/75 group-hover:bg-burgundy-dark/85 transition-colors duration-300"></div>
-        <div class="relative z-10 space-y-2 text-[#F6F1E7]">
-            <p class="font-mono text-[10px] tracking-[0.18em] uppercase text-khaki">Kemitraan Bisnis</p>
-            <h2 class="font-serif text-3xl sm:text-4xl">Pengajuan Kerja Sama Bisnis</h2>
-            <p class="text-xs text-[#F6F1E7]/85 pt-1">Sponsorship, Mitra Supplier, Investor &amp; Open Tenant</p>
+        <div class="relative z-10 space-y-3 text-[#F6F1E7] max-w-md">
+            <p class="font-mono text-xs tracking-[0.18em] uppercase text-khaki">Kemitraan Bisnis</p>
+            <h2 class="font-serif text-3xl sm:text-4xl leading-tight">Pengajuan Kerja Sama Bisnis</h2>
+            <p class="text-xs sm:text-sm text-[#F6F1E7]/85">Sponsorship, Mitra Pemasok, Investor, dan Open Tenant di BRISE Jember.</p>
+            <div class="pt-2">
+                <span class="inline-flex items-center gap-2 min-h-11 px-6 rounded-full border border-[#F6F1E7]/45 bg-[#1B130F]/35 text-[#F6F1E7] group-hover:bg-[#F6F1E7] group-hover:text-[#241A15] text-xs font-bold transition-colors">
+                    <span>Ajukan Proposal</span>
+                    <span class="transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true">&rarr;</span>
+                </span>
+            </div>
         </div>
     </a>
 </section>
 @endsection
-
-@push('scripts')
-<script>
-    window.briseCardDeck = function (initialItems) {
-        const items = Array.isArray(initialItems) ? initialItems : [];
-        const prefersReduced = typeof window !== 'undefined'
-            && window.matchMedia
-            && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-        return {
-            items,
-            index: 0,
-            isHovered: false,
-            isAnimating: false,
-            isExiting: false,
-            skipTransition: false,
-            reducedMotion: prefersReduced,
-
-            get total() {
-                return this.items.length;
-            },
-
-            visibleCards() {
-                const count = Math.min(3, this.total);
-                const stack = [];
-                for (let offset = count - 1; offset >= 0; offset--) {
-                    const idx = (this.index + offset) % this.total;
-                    const item = this.items[idx];
-                    stack.push({
-                        key: (item.slug ? item.slug + '-' + idx : 'card-' + idx),
-                        item,
-                        offset,
-                        counter: idx + 1,
-                    });
-                }
-                return stack;
-            },
-
-            cardStyle(offset) {
-                const transition = this.skipTransition
-                    ? 'none'
-                    : (this.reducedMotion
-                        ? 'opacity 140ms ease'
-                        : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)');
-
-                const hoverLift = this.isHovered && !this.isExiting && !this.reducedMotion;
-
-                if (offset === 0) {
-                    if (this.isExiting) {
-                        return this.reducedMotion
-                            ? `transform: translate3d(0px, 0px, 0); opacity: 0; transition: ${transition};`
-                            : `transform: translate3d(72px, 0, 0) rotate(2deg); opacity: 0; transition: ${transition};`;
-                    }
-                    const ty = hoverLift ? -2 : 0;
-                    const scale = hoverLift ? 1.005 : 1;
-                    return `transform: translate3d(0px, ${ty}px, 0) scale(${scale}); opacity: 1; transition: ${transition};`;
-                }
-
-                const progress = this.isExiting ? 1 : 0;
-                if (offset === 1) {
-                    const baseTx = hoverLift ? 16 : 10;
-                    const baseTy = hoverLift ? 6 : 8;
-                    const baseRot = hoverLift ? 4 : 2.5;
-                    const baseScale = hoverLift ? 0.975 : 0.97;
-                    return `transform: translate3d(${(baseTx * (1 - progress)).toFixed(2)}px, ${(baseTy * (1 - progress)).toFixed(2)}px, 0) rotate(${(baseRot * (1 - progress)).toFixed(2)}deg) scale(${(baseScale + (1 - baseScale) * progress).toFixed(4)}); opacity: 1; transition: ${transition};`;
-                }
-
-                const baseTx = hoverLift ? -14 : -8;
-                const baseTy = hoverLift ? 11 : 13;
-                const baseRot = hoverLift ? -3.5 : -2;
-                const baseScale = hoverLift ? 0.945 : 0.94;
-                return `transform: translate3d(${(baseTx + (10 - baseTx) * progress).toFixed(2)}px, ${(baseTy + (8 - baseTy) * progress).toFixed(2)}px, 0) rotate(${(baseRot + (2.5 - baseRot) * progress).toFixed(2)}deg) scale(${(baseScale + (0.97 - baseScale) * progress).toFixed(4)}); opacity: 0.9; transition: ${transition};`;
-            },
-
-            next() {
-                if (this.isAnimating || this.total <= 1) return;
-                this.isAnimating = true;
-                this.isExiting = true;
-                const duration = this.reducedMotion ? 140 : 240;
-                setTimeout(() => {
-                    this.skipTransition = true;
-                    this.index = (this.index + 1) % this.total;
-                    this.isExiting = false;
-                    requestAnimationFrame(() => {
-                        requestAnimationFrame(() => {
-                            this.skipTransition = false;
-                            this.isAnimating = false;
-                        });
-                    });
-                }, duration);
-            },
-
-            prev() {
-                if (this.isAnimating || this.total <= 1) return;
-                this.isAnimating = true;
-                this.skipTransition = true;
-                this.index = (this.index - 1 + this.total) % this.total;
-                this.isExiting = false;
-                requestAnimationFrame(() => {
-                    requestAnimationFrame(() => {
-                        this.skipTransition = false;
-                        this.isAnimating = false;
-                    });
-                });
-            },
-        };
-    };
-
-    window.briseMenuSplitScroll = function () {
-        const prefersReduced = typeof window !== 'undefined'
-            && window.matchMedia
-            && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-        return {
-            shown: prefersReduced,
-            pending: false,
-            rafId: null,
-            scrollHandler: null,
-            resizeHandler: null,
-            layoutHandler: null,
-
-            init() {
-                if (prefersReduced) {
-                    this.applyState(true, false);
-                    return;
-                }
-
-                const schedule = () => {
-                    if (this.pending) return;
-                    this.pending = true;
-                    this.rafId = requestAnimationFrame(() => {
-                        this.pending = false;
-                        this.evaluate();
-                    });
-                };
-
-                this.scrollHandler = schedule;
-                this.resizeHandler = schedule;
-                this.layoutHandler = (event) => {
-                    const forceShow = Boolean(event?.detail?.forceShow);
-                    this.$nextTick(() => {
-                        if (forceShow) {
-                            this.shown = true;
-                            this.applyState(true, true);
-                        } else {
-                            this.evaluate();
-                        }
-                    });
-                };
-
-                window.addEventListener('scroll', this.scrollHandler, { passive: true });
-                window.addEventListener('resize', this.resizeHandler, { passive: true });
-                window.addEventListener('brise-menu-layout-change', this.layoutHandler);
-
-                this.$nextTick(() => {
-                    this.evaluate(true);
-                });
-            },
-
-            destroy() {
-                if (this.rafId) cancelAnimationFrame(this.rafId);
-                if (this.scrollHandler) window.removeEventListener('scroll', this.scrollHandler);
-                if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
-                if (this.layoutHandler) window.removeEventListener('brise-menu-layout-change', this.layoutHandler);
-            },
-
-            evaluate(isInitial = false) {
-                const rect = this.$el.getBoundingClientRect();
-                const vh = window.innerHeight || 800;
-
-                // Deeper threshold: wait until the grid is well into the viewport so all cards enter together in full view
-                const enterReady = rect.top <= vh * 0.44 && rect.bottom >= vh * 0.14;
-                const exitFar = rect.top > vh * 0.76 || rect.bottom < vh * 0.08;
-
-                if (!this.shown && enterReady) {
-                    this.shown = true;
-                    this.applyState(true, !isInitial);
-                } else if (this.shown && exitFar) {
-                    this.shown = false;
-                    this.applyState(false, !isInitial);
-                } else if (isInitial) {
-                    this.applyState(this.shown, false);
-                }
-            },
-
-            applyState(visible, animate = true) {
-                const cards = this.$el.querySelectorAll('[data-split-card]');
-                if (!cards.length) return;
-
-                const isDesktop = window.innerWidth >= 1024;
-                cards.forEach((card) => {
-                    const idx = parseInt(card.getAttribute('data-idx') || '0', 10);
-                    let dir = -1;
-                    let maxShift = 48;
-
-                    if (isDesktop) {
-                        const col = idx % 4;
-                        dir = col < 2 ? -1 : 1;
-                        maxShift = (col === 0 || col === 3) ? 84 : 52;
-                    } else {
-                        const col = idx % 2;
-                        dir = col === 0 ? -1 : 1;
-                        maxShift = 46;
-                    }
-
-                    card.style.transition = animate
-                        ? 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease, border-color 200ms ease'
-                        : 'none';
-                    card.style.transitionDelay = '0ms';
-
-                    if (visible) {
-                        card.style.transform = 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
-                        card.style.opacity = '1';
-                        card.style.pointerEvents = 'auto';
-                    } else {
-                        card.style.transform = `translate3d(${dir * maxShift}px, 0, 0) scale(0.95) rotate(${dir * 1.2}deg)`;
-                        card.style.opacity = '0';
-                        card.style.pointerEvents = 'none';
-                    }
-                });
-            },
-        };
-    };
-
-    window.briseAreaStagger = function () {
-        const prefersReduced = typeof window !== 'undefined'
-            && window.matchMedia
-            && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-        return {
-            shown: prefersReduced,
-            pending: false,
-            rafId: null,
-            scrollHandler: null,
-            resizeHandler: null,
-
-            init() {
-                if (prefersReduced) {
-                    this.applyState(true, false);
-                    return;
-                }
-
-                const schedule = () => {
-                    if (this.pending) return;
-                    this.pending = true;
-                    this.rafId = requestAnimationFrame(() => {
-                        this.pending = false;
-                        this.evaluate();
-                    });
-                };
-
-                this.scrollHandler = schedule;
-                this.resizeHandler = schedule;
-
-                window.addEventListener('scroll', this.scrollHandler, { passive: true });
-                window.addEventListener('resize', this.resizeHandler, { passive: true });
-
-                this.$nextTick(() => this.evaluate(true));
-            },
-
-            destroy() {
-                if (this.rafId) cancelAnimationFrame(this.rafId);
-                if (this.scrollHandler) window.removeEventListener('scroll', this.scrollHandler);
-                if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
-            },
-
-            evaluate(isInitial = false) {
-                const rect = this.$el.getBoundingClientRect();
-                const vh = window.innerHeight || 800;
-
-                // Matches #menu-pilihan feel: wait until grid sits clearly in viewport, then reveal one-by-one from below
-                const enterReady = rect.top <= vh * 0.62 && rect.bottom >= vh * 0.14;
-                const exitFar = rect.top > vh * 0.86 || rect.bottom < vh * 0.08;
-
-                if (!this.shown && enterReady) {
-                    this.shown = true;
-                    this.applyState(true, !isInitial);
-                } else if (this.shown && exitFar) {
-                    this.shown = false;
-                    this.applyState(false, !isInitial);
-                } else if (isInitial) {
-                    this.applyState(this.shown, false);
-                }
-            },
-
-            applyState(visible, animate = true) {
-                const cards = this.$el.querySelectorAll('[data-area-card]');
-                if (!cards.length) return;
-
-                cards.forEach((card) => {
-                    const idx = parseInt(card.getAttribute('data-idx') || '0', 10);
-                    const delay = visible ? idx * 110 : 0;
-
-                    card.style.transition = animate
-                        ? 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease, border-color 200ms ease'
-                        : 'none';
-                    card.style.transitionDelay = `${delay}ms`;
-
-                    if (visible) {
-                        card.style.transform = 'translate3d(0, 0, 0) scale(1)';
-                        card.style.opacity = '1';
-                        card.style.pointerEvents = 'auto';
-                    } else {
-                        card.style.transform = 'translate3d(0, 48px, 0) scale(0.96)';
-                        card.style.opacity = '0';
-                        card.style.pointerEvents = 'none';
-                    }
-                });
-            },
-        };
-    };
-</script>
-@endpush

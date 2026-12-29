@@ -65,6 +65,16 @@
     --color-khaki: #c9b294;
     --color-muted-mono: #6e6259;
     --color-hairline: rgba(36, 26, 21, 0.14);
+
+    --color-status-success: #065f46;
+    --color-status-success-bg: #ecfdf5;
+    --color-status-success-border: #a7f3d0;
+    --color-status-warning: #92400e;
+    --color-status-warning-bg: #fffbeb;
+    --color-status-warning-border: #fde68a;
+    --color-status-danger: #9f1239;
+    --color-status-danger-bg: #fff1f2;
+    --color-status-danger-border: #fecdd3;
 }
 
 [x-cloak] {
@@ -171,6 +181,143 @@
 
 .brise-hint-bounce {
     animation: brise-hint-bounce 1.8s ease-in-out infinite;
+}
+
+/* Landing Page Editorial Kinetic Animations */
+@keyframes brise-reveal-up {
+    0% {
+        opacity: 0;
+        transform: translate3d(0, 26px, 0);
+    }
+    100% {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+@keyframes brise-curtain-in {
+    0% {
+        opacity: 0;
+        clip-path: inset(12% 0 0 0 round 1.5rem);
+        transform: scale(1.06);
+    }
+    100% {
+        opacity: 1;
+        clip-path: inset(0 0 0 0 round 1.5rem);
+        transform: scale(1);
+    }
+}
+
+@keyframes brise-ken-burns {
+    0% {
+        transform: scale(1);
+    }
+    50% {
+        transform: scale(1.07);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+
+@keyframes brise-float-slow {
+    0%, 100% {
+        transform: translate3d(0, 0, 0);
+    }
+    50% {
+        transform: translate3d(0, -8px, 0);
+    }
+}
+
+@keyframes brise-glow-pulse {
+    0%, 100% {
+        opacity: 0.38;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.62;
+        transform: scale(1.08);
+    }
+}
+
+@keyframes brise-marquee {
+    0% {
+        transform: translate3d(0, 0, 0);
+    }
+    100% {
+        transform: translate3d(-50%, 0, 0);
+    }
+}
+
+@keyframes brise-lamp-sway {
+    0%, 100% {
+        transform: rotate(-1.4deg);
+    }
+    50% {
+        transform: rotate(1.4deg);
+    }
+}
+
+@keyframes brise-spin-slow {
+    0% {
+        transform: rotate(0deg);
+    }
+    100% {
+        transform: rotate(360deg);
+    }
+}
+
+.brise-lamp-sway {
+    transform-origin: 410px -16px;
+    animation: brise-lamp-sway 7.5s ease-in-out infinite;
+}
+
+.brise-ring-spin {
+    animation: brise-spin-slow 46s linear infinite;
+}
+
+.brise-anim-reveal {
+    animation: brise-reveal-up 780ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.brise-anim-curtain {
+    animation: brise-curtain-in 960ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.brise-anim-ken-burns {
+    animation: brise-ken-burns 22s ease-in-out infinite;
+    will-change: transform;
+}
+
+.brise-anim-float {
+    animation: brise-float-slow 5.6s ease-in-out infinite;
+}
+
+.brise-anim-glow {
+    animation: brise-glow-pulse 6.5s ease-in-out infinite;
+}
+
+.brise-marquee-track {
+    display: flex;
+    width: max-content;
+    animation: brise-marquee 34s linear infinite;
+    will-change: transform;
+}
+
+.brise-marquee-wrap:hover .brise-marquee-track {
+    animation-play-state: paused;
+}
+
+/* Once-only IntersectionObserver reveal classes */
+.brise-io-pending {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+}
+
+.brise-io-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    transition: opacity 620ms cubic-bezier(0.22, 1, 0.36, 1), transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media print {

@@ -135,10 +135,23 @@
                                     </span>
                                 </td>
                                 <td class="px-4 py-3 text-right">
-                                    <form method="POST" action="{{ route('manager.inventory.menus.destroy', $menu) }}" onsubmit="return confirm('Hapus menu {{ $menu->name }}?')">
+                                    <form x-data="{ menuName: @js($menu->name) }"
+                                          x-ref="delMenu{{ $menu->id }}"
+                                          method="POST"
+                                          action="{{ route('manager.inventory.menus.destroy', $menu) }}">
                                         @csrf
                                         @method('DELETE')
-                                        <button type="submit" class="text-xs font-semibold text-[#9F1239] hover:underline">Hapus</button>
+                                        <button type="button"
+                                                @click="$dispatch('brise-confirm', {
+                                                    title: 'Hapus Menu?',
+                                                    message: 'Menu ' + menuName + ' akan dihapus dari katalog.',
+                                                    confirmText: 'Ya, Hapus',
+                                                    variant: 'danger',
+                                                    onConfirm: () => $refs.delMenu{{ $menu->id }}.submit()
+                                                })"
+                                                class="text-xs font-semibold text-[#9F1239] hover:underline">
+                                            Hapus
+                                        </button>
                                     </form>
                                 </td>
                             </tr>
@@ -172,10 +185,23 @@
                                 <span class="text-ink">{{ $bom->ingredient?->name }}</span>
                                 <div class="flex items-center gap-3">
                                     <span class="font-mono font-semibold text-ink tabular-nums">{{ (float) $bom->quantity_required }} {{ $bom->unit }}</span>
-                                    <form method="POST" action="{{ route('manager.inventory.bom.destroy', [$menu, $bom]) }}">
+                                    <form x-data="{ ingName: @js($bom->ingredient?->name ?? 'bahan ini') }"
+                                          x-ref="delBom{{ $bom->id }}"
+                                          method="POST"
+                                          action="{{ route('manager.inventory.bom.destroy', [$menu, $bom]) }}">
                                         @csrf
                                         @method('DELETE')
-                                        <button type="submit" class="text-[#9F1239] hover:underline">Hapus</button>
+                                        <button type="button"
+                                                @click="$dispatch('brise-confirm', {
+                                                    title: 'Hapus Komposisi Resep?',
+                                                    message: 'Bahan ' + ingName + ' akan dihapus dari resep menu ini.',
+                                                    confirmText: 'Ya, Hapus',
+                                                    variant: 'danger',
+                                                    onConfirm: () => $refs.delBom{{ $bom->id }}.submit()
+                                                })"
+                                                class="text-[#9F1239] hover:underline">
+                                            Hapus
+                                        </button>
                                     </form>
                                 </div>
                             </li>
@@ -224,11 +250,22 @@
                                 @endforeach
                                 <p class="font-mono text-[11px] text-burgundy">Target: {{ $order->expected_delivery_date?->translatedFormat('d M Y') ?? '-' }}</p>
                             </div>
-                            <form method="POST" action="{{ route('manager.inventory.po.receive', $order) }}">
+                            <form x-data="{ busy: false, poCode: @js($order->po_code) }"
+                                  x-ref="receivePo{{ $order->id }}"
+                                  method="POST"
+                                  action="{{ route('manager.inventory.po.receive', $order) }}">
                                 @csrf
-                                <button type="submit"
-                                        class="min-h-11 px-4 rounded-xl bg-[#065F46] hover:bg-emerald-900 text-white text-xs font-semibold shrink-0">
-                                    Terima Barang PO dari Mitra
+                                <button type="button"
+                                        :disabled="busy"
+                                        @click="$dispatch('brise-confirm', {
+                                            title: 'Konfirmasi Penerimaan Barang',
+                                            message: 'Pastikan barang fisik untuk ' + poCode + ' sudah diterima sesuai jumlah PO. Stok akan bertambah otomatis.',
+                                            confirmText: 'Ya, Terima Barang',
+                                            variant: 'success',
+                                            onConfirm: () => { busy = true; $refs.receivePo{{ $order->id }}.submit(); }
+                                        })"
+                                        class="min-h-11 px-4 rounded-xl bg-[#065F46] hover:bg-[#044E3A] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition-colors">
+                                    <span x-text="busy ? 'Memproses...' : 'Terima Barang PO dari Mitra'"></span>
                                 </button>
                             </form>
                         </div>

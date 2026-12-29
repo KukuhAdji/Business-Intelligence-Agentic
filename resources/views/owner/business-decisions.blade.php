@@ -193,14 +193,22 @@
                             </div>
                         </div>
 
-                        <div class="flex flex-wrap justify-end gap-2">
+                        <div class="flex flex-wrap justify-end gap-2" x-data="{ approving: false }">
                             <button type="button" @click="showReject = !showReject"
                                     class="min-h-11 px-4 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] text-[#9F1239] text-xs font-semibold">
                                 Tolak Kerja Sama
                             </button>
-                            <button type="submit"
-                                    class="min-h-11 px-5 rounded-xl bg-[#065F46] hover:bg-emerald-900 text-white text-xs font-semibold">
-                                Setujui &amp; Kirim Email Konfirmasi (2x24 Jam)
+                            <button type="button"
+                                    :disabled="approving"
+                                    @click="$dispatch('brise-confirm', {
+                                        title: 'Setujui & Kirim Email Konfirmasi?',
+                                        message: 'Email persetujuan dengan batas konfirmasi 2x24 jam akan langsung dikirim ke mitra ' + @js($inq->organization_name) + '.',
+                                        confirmText: 'Ya, Setujui & Kirim Email',
+                                        variant: 'success',
+                                        onConfirm: () => { approving = true; $el.closest('form').submit(); }
+                                    })"
+                                    class="min-h-11 px-5 rounded-xl bg-[#065F46] hover:bg-[#044E3A] disabled:opacity-60 text-white text-xs font-semibold transition-colors">
+                                <span x-text="approving ? 'Mengirim Email...' : 'Setujui & Kirim Email Konfirmasi (2x24 Jam)'"></span>
                             </button>
                         </div>
                     </form>

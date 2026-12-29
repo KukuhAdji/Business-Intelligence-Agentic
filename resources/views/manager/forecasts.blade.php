@@ -1,7 +1,7 @@
 @extends('layouts.app')
 
-@section('title', 'Prediksi N-HiTS 30 Hari')
-@section('header', 'Analisa Model N-HiTS & Peringatan Stok Bulan Depan')
+@section('title', 'Prediksi Penjualan & Stok')
+@section('header', 'Prediksi Penjualan & Peringatan Stok')
 
 @section('content')
 <div class="space-y-6" x-data="{ runningNhits: false }">
@@ -55,65 +55,65 @@
             <button type="submit"
                     :disabled="runningNhits"
                     class="w-full sm:w-auto min-h-11 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-burgundy hover:bg-burgundy-dark disabled:opacity-60 text-[#FAF7F1] text-sm font-semibold transition-colors">
-                <span x-text="runningNhits ? 'Menjalankan N-HiTS 30 Hari di FastAPI...' : 'Olahan Analisa N-HiTS Sekarang'"></span>
+                <span x-text="runningNhits ? 'Menjalankan Prediksi {{ $horizon }} Hari...' : 'Perbarui Prediksi {{ $horizon }} Hari Sekarang'"></span>
             </button>
         </form>
     </div>
 
     {{-- Inference Loading Notice --}}
     <div x-show="runningNhits" x-cloak class="rounded-2xl bg-[#FAF7F1] border border-[#241A15]/15 p-5 space-y-2">
-        <p class="font-mono text-xs font-semibold text-burgundy">
-            Sedang menjalankan peramalan kuantil N-HiTS 30 hari di layanan FastAPI...
+        <p class="text-xs font-semibold text-burgundy">
+            Sedang menghitung prediksi penjualan &amp; kebutuhan stok {{ $horizon }} hari ke depan...
         </p>
         <p class="text-xs text-muted-mono">
-            Pipeline membaca histori transaksi Supabase, menghitung kuantil q10/q50/q90, mendeteksi defisit stok bulan depan, dan mengirim peringatan ke Pemilik.
+            Sistem membaca histori transaksi terbaru, menghitung perkiraan beserta rentang wajarnya, mendeteksi potensi kekurangan stok, dan mengirim peringatan ke Pemilik.
         </p>
     </div>
 
-    {{-- Accuracy Strip --}}
+    {{-- Accuracy Strip (Plain Language + Collapsible Technical Details) --}}
     @if ($activeRun)
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-4 shadow-xs">
-                <p class="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-mono">Model N-HiTS Aktif</p>
-                <p class="mt-1.5 text-sm font-bold text-ink">{{ $activeRun->model_used }}</p>
-                <p class="mt-0.5 font-mono text-[11px] text-muted-mono">{{ $activeRun->run_code }}</p>
-            </div>
+        @php
+            $accPct = $activeRun->wape !== null ? max(0, round(100 - ((float) $activeRun->wape * 100), 1)) : null;
+        @endphp
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <x-stat-card
+                label="Akurasi Prediksi Historis"
+                :value="$accPct !== null ? '±'.$accPct.'%' : '—'"
+                :badge="$accPct !== null && $accPct >= 88 ? 'Sangat Baik' : ($accPct !== null ? 'Cukup' : 'Belum Ada')"
+                :badgeVariant="$accPct !== null && $accPct >= 88 ? 'success' : 'warning'">
+                Rata-rata selisih harian: <span class="font-mono text-ink">{{ $activeRun->mae !== null ? 'Rp '.number_format((float) $activeRun->mae, 0, ',', '.') : '-' }}</span>
+            </x-stat-card>
 
-            <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-4 shadow-xs">
-                <p class="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-mono">WAPE Backtest</p>
-                <p class="mt-1.5 font-mono text-2xl font-bold text-ink tabular-nums">
-                    {{ $activeRun->wape !== null ? number_format((float) $activeRun->wape * 100, 2).'%' : '-' }}
-                </p>
-                <p class="mt-0.5 text-[11px] text-muted-mono">Target produksi omset &lt; 12%</p>
-            </div>
+            <x-stat-card
+                label="Status Keyakinan Prediksi"
+                :value="match ($viewConfidenceStatus ?? ($hasLowConfidenceInView ? 'low_confidence' : 'high_confidence')) {
+                    'low_confidence' => 'Rendah',
+                    'medium_confidence' => 'Menengah',
+                    default => 'Tinggi',
+                }"
+                :badge="match ($viewConfidenceStatus ?? ($hasLowConfidenceInView ? 'low_confidence' : 'high_confidence')) {
+                    'low_confidence' => 'Wajib Review Owner',
+                    'medium_confidence' => 'Pantau Volatilitas',
+                    default => 'Terverifikasi',
+                }"
+                :badgeVariant="match ($viewConfidenceStatus ?? ($hasLowConfidenceInView ? 'low_confidence' : 'high_confidence')) {
+                    'low_confidence' => 'danger',
+                    'medium_confidence' => 'warning',
+                    default => 'success',
+                }">
+                Berdasarkan kestabilan pola penjualan terbaru.
+            </x-stat-card>
 
-            <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-4 shadow-xs">
-                <p class="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-mono">MAE / MAPE</p>
-                <p class="mt-1.5 font-mono text-lg font-bold text-ink tabular-nums">
-                    {{ $activeRun->mae !== null ? 'Rp '.number_format((float) $activeRun->mae, 0, ',', '.') : '-' }}
-                </p>
-                <p class="mt-0.5 font-mono text-[11px] text-muted-mono tabular-nums">
-                    MAPE: {{ $activeRun->mape !== null ? number_format((float) $activeRun->mape * 100, 2).'%' : '-' }}
-                </p>
-            </div>
-
-            <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-4 shadow-xs">
-                <p class="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-mono">Forecast Reliability Gate</p>
-                <div class="mt-2">
-                    @if (($viewConfidenceStatus ?? ($hasLowConfidenceInView ? 'low_confidence' : 'high_confidence')) === 'low_confidence')
-                        <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold bg-[#FFF1F2] text-[#9F1239] border border-[#FECDD3]">
-                            Keyakinan Rendah (Wajib Review Owner)
-                        </span>
-                    @elseif (($viewConfidenceStatus ?? 'high_confidence') === 'medium_confidence')
-                        <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
-                            Keyakinan Menengah (Pantau Volatilitas)
-                        </span>
-                    @else
-                        <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
-                            Keyakinan Tinggi (Terverifikasi)
-                        </span>
-                    @endif
-                </div>
+            <div class="bg-ivory rounded-2xl border border-[#241A15]/10 p-5 shadow-xs flex flex-col justify-between">
+                <p class="text-xs font-semibold text-muted-mono">Detail Teknis Model</p>
+                <details class="mt-2 text-xs text-muted-mono">
+                    <summary class="font-semibold text-burgundy hover:underline select-none">Lihat detail teknis</summary>
+                    <div class="mt-2 pt-2 border-t border-[#241A15]/10 space-y-1 font-mono text-xs">
+                        <p>Model: <strong class="text-ink">{{ $activeRun->model_used }}</strong></p>
+                        <p>Run: <strong class="text-ink">{{ $activeRun->run_code }}</strong></p>
+                        <p>WAPE: <strong class="text-ink">{{ $activeRun->wape !== null ? number_format((float) $activeRun->wape * 100, 2).'%' : '-' }}</strong> &middot; MAPE: <strong class="text-ink">{{ $activeRun->mape !== null ? number_format((float) $activeRun->mape * 100, 2).'%' : '-' }}</strong></p>
+                    </div>
+                </details>
             </div>
         </div>
     @endif
@@ -281,23 +281,19 @@
                                 @endif
                             </td>
                             <td class="px-5 py-3.5">
-                                @if ($row['confidence_status'] === 'low_confidence')
-                                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FFF1F2] text-[#9F1239] border border-[#FECDD3]">
-                                        Low Confidence Gate
-                                    </span>
-                                @elseif ($row['confidence_status'] === 'medium_confidence' && ! $isDeficit)
-                                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
-                                        Medium Confidence
-                                    </span>
-                                @elseif ($isDeficit)
-                                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]">
-                                        Defisit Bulan Depan
-                                    </span>
-                                @else
-                                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
-                                        Stok Cukup
-                                    </span>
-                                @endif
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    @if ($isDeficit)
+                                        <x-badge variant="danger">Defisit {{ $horizon }} Hr</x-badge>
+                                    @else
+                                        <x-badge variant="success">Stok Cukup</x-badge>
+                                    @endif
+
+                                    @if ($row['confidence_status'] === 'low_confidence')
+                                        <x-badge variant="warning">Keyakinan Rendah</x-badge>
+                                    @elseif ($row['confidence_status'] === 'medium_confidence')
+                                        <x-badge variant="neutral">Keyakinan Menengah</x-badge>
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty

@@ -66,6 +66,9 @@ class CustomerPortalController extends Controller
                     'price_idr' => $item->price_idr,
                     'price' => 'Rp '.number_format($item->price_idr, 0, ',', '.'),
                     'description' => $item->description,
+                    'taste_tags' => is_array($item->taste_tags) ? $item->taste_tags : [],
+                    'dietary_tags' => is_array($item->dietary_tags) ? $item->dietary_tags : [],
+                    'is_featured' => (bool) $item->is_featured,
                     'url' => $item->imageUrl(),
                 ];
             })
